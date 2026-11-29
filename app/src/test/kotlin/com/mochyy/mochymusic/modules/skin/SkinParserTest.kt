@@ -17,7 +17,12 @@ class SkinParserTest {
 
     private fun skin(text: String, files: File? = null, base: String? = null): ModuleSkin? {
         val m = manifest(text)
-        return SkinParser.parse("local.test", "Test", m.player, m.font, m.pages, files, base)
+        return SkinParser.parse(
+            "local.test", "Test", m.player, m.font, m.pages, files, base,
+            m.actions, m.glass, m.players, m.bar, m.mini,
+            floating = m.floating, background = m.background, appBackground = m.appBackground,
+            sheet = m.sheet, menu = m.menu,
+        )
     }
 
     private val vinyl = """
@@ -323,5 +328,529 @@ class SkinParserTest {
         assertEquals(Color(0x80000000), parseHexColor("80000000"))
         assertNull(parseHexColor("#12"))
         assertNull(parseHexColor("red"))
+    }
+
+    @Test
+    fun `several players, each with sub-styles laid over it`() {
+        val text = """
+            { "id": "p", "name": "P",
+              "player": { "name": "Neon", "styles": { "title": { "size": 30 } }, "blocks": [ { "type": "title" }, { "type": "cover" } ],
+                "variants": [
+                  { "id": "pink", "name": "Pink", "values": { "glow": "pink" }, "styles": { "artist": { "size": 12 } } },
+                  { "id": "bare", "name": "Bare", "blocks": [ { "type": "title" } ] },
+                  { "name": "no id is dropped" }
+                ] },
+              "players": [ { "id": "tape", "name": "Tape", "editor": "edit", "designWidth": 390, "scale": "${'$'}size", "blocks": [ { "type": "artist" } ] } ] }
+        """
+        val skin = skin(text)!!
+        assertEquals(listOf("main", "tape"), skin.players.map { it.id })
+        val neon = skin.players[0]
+        assertEquals(listOf("pink", "bare"), neon.variants.map { it.id })
+        // the sub-style keeps the base player's blocks and its title style, and only adds what it brings
+        val pink = neon.variants[0]
+        assertEquals(2, pink.player.blocks.size)
+        assertEquals(mapOf("glow" to "pink"), pink.values)
+        assertEquals("Neon", pink.player.name)
+        assertEquals(1, neon.variants[1].player.blocks.size)
+        val tape = skin.players[1]
+        assertEquals("edit", tape.editor)
+        assertEquals(SkinSize(390f, 1f, "size"), tape.size)
+        assertEquals(1.25f, tape.size.factor(487.5f, mapOf("size" to "1")), 0.001f)
+        assertEquals(0.5f, tape.size.factor(390f, mapOf("size" to "0.1")), 0.001f)
+    }
+
+    @Test
+    fun `a nav bar always keeps the settings tab`() {
+        val text = """
+            { "id": "p", "name": "P", "bar": { "tabs": ["home", { "page": "mine", "label": "Mine" }, "nope", "search"],
+              "height": 200, "indicator": { "type": "dot", "color": "accent" }, "labels": "selected", "shader": "bar.agsl" } }
+        """
+        val bar = skin(text, files = File("/data/m"))!!.bar!!
+        assertEquals(
+            listOf(BarTarget.Tab("home"), BarTarget.Page("mine"), BarTarget.Tab("search_input"), BarTarget.Tab("settings")),
+            bar.tabs.map { it.target },
+        )
+        assertEquals(72.dp, bar.height)
+        assertEquals(IndicatorKind.Dot, bar.indicator.kind)
+        assertEquals(BarLabels.Selected, bar.labels)
+        assertEquals("bar.agsl", bar.shader?.file)
+        // a shader only comes from a zip
+        assertNull(skin(text, base = "https://mod.dev")!!.bar!!.shader)
+    }
+
+    @Test
+    fun `a page takes mochy's pages over, with the subject's blocks`() {
+        val text = """
+            { "id": "p", "name": "P", "pages": [ { "id": "list", "title": "{title}", "replaces": ["playlist", "Album", "bad name!"], "when": "custom",
+              "header": false, "blocks": [ { "type": "cover", "shape": "circle" }, { "type": "play" }, { "type": "control", "action": "original" },
+              { "type": "songs", "limit": 9999, "numbers": true }, { "type": "player" }, { "type": "styles" } ] } ] }
+        """
+        val page = skin(text)!!.pages.single()
+        assertEquals(listOf("playlist", "album"), page.replaces)
+        assertEquals(SkinCondition("custom", null, negate = false), page.condition)
+        assertFalse(page.header)
+        assertTrue((page.blocks[0] as PageBlock.Cover).circle)
+        assertEquals(PageControl.Play, (page.blocks[1] as PageBlock.Control).kind)
+        assertEquals(PageControl.Original, (page.blocks[2] as PageBlock.Control).kind)
+        assertEquals(500, (page.blocks[3] as PageBlock.Songs).limit)
+        assertTrue(page.blocks[5] == PageBlock.Styles)
+        assertTrue(page.condition!!.holdsFor(mapOf("custom" to "true")))
+        assertFalse(page.condition!!.holdsFor(mapOf("custom" to "false")))
+    }
+
+    @Test
+    fun `custom lyrics with poses, an entrance and shaders from a zip`() {
+        val text = """
+            { "id": "p", "name": "P", "player": { "keyframes": { "pop": { "from": { "scale": 0.8 }, "to": { "scale": 1 } } },
+              "blocks": [ { "type": "lyrics", "style": "custom", "past": { "opacity": 0.2, "blur": 4 }, "lineEnter": { "keyframes": "pop", "duration": 300 }, "textScale": "${'$'}lyricSize",
+                "fill": "lyrics.agsl", "effect": { "shader": "bend.agsl", "uniforms": { "lineProgress": 3, "amount": 2 } } } ] } }
+        """
+        val lyrics = skin(text, files = File("/data/m"))!!.player!!.blocks.single() as SkinBlock.Lyrics
+        val style = lyrics.custom!!
+        assertEquals(mapOf(PoseProp.Opacity to 0.2f, PoseProp.Blur to 4f), style.past)
+        assertEquals(300, style.enter!!.durationMs)
+        assertEquals("lyricSize", style.scale.scaleKey)
+        assertEquals("lyrics.agsl", style.fill?.file)
+        // mochy fills the line's progress in itself
+        assertEquals(mapOf("amount" to 2f), style.effect?.uniforms)
+        assertTrue(lyrics.moves)
+        val fromLink = (skin(text, base = "https://mod.dev")!!.player!!.blocks.single() as SkinBlock.Lyrics).custom!!
+        assertNull(fromLink.fill)
+    }
+
+    @Test
+    fun `a slider setting keeps its ends`() {
+        val m = manifest("""{ "id": "p", "name": "P", "settings": [ { "key": "size", "type": "slider", "min": 0.8, "max": 1.4, "step": 0.1 }, { "key": "x", "type": "slider", "min": 3, "max": 1 } ] }""")
+        val size = m.setting("size")!!
+        assertEquals(com.mochyy.mochymusic.modules.web.FieldRange(0.8f, 1.4f, 0.1f), size.range)
+        assertEquals("0.8", size.toField().default)
+        // ends the wrong way round get a sensible top
+        assertEquals(4f, m.setting("x")!!.range!!.end)
+    }
+
+    @Test
+    fun `a cover takes its own size, ratio and moving media, and a live cover background sits on the blurred cover`() {
+        val text = """
+            { "id": "p", "name": "P",
+              "player": {
+                "background": { "type": "liveCover", "media": ["video", "loops/rain.mp4"] },
+                "blocks": [
+                  { "type": "cover", "aspect": "16:9", "width": 9000, "fit": "fit", "media": ["video", "Animated", "loops/idle.webp", "notes.txt", "auto"] },
+                  { "type": "cover", "height": 200, "aspect": 0.01 },
+                  { "type": "cover" }
+                ] } }
+        """
+        val player = skin(text)!!.player!!
+        val wide = player.blocks[0] as SkinBlock.Cover
+        assertEquals(16f / 9f, wide.aspect)
+        assertEquals(600.dp, wide.width)
+        assertTrue(wide.fit)
+        // a text file isn't something a cover can play, so it's dropped and the rest keep their order
+        assertEquals(listOf(CoverMedia.Video, CoverMedia.Animated, CoverMedia.Loop("loops/idle.webp"), CoverMedia.Auto), wide.media)
+        val tall = player.blocks[1] as SkinBlock.Cover
+        assertEquals(200.dp, tall.height)
+        assertEquals(0.25f, tall.aspect)
+        val plain = player.blocks[2] as SkinBlock.Cover
+        assertEquals(1f, plain.aspect)
+        assertTrue(plain.media.isEmpty())
+        val live = SkinBackground.Live(listOf(CoverMedia.Video, CoverMedia.Loop("loops/rain.mp4")), SkinBackground.Player(PlayerBackgroundStyle.APPLE_MUSIC))
+        assertEquals(live, player.background)
+    }
+
+    @Test
+    fun `editor parts, the bottom bar and a mini player`() {
+        val text = """
+            { "id": "p", "name": "P",
+              "player": {
+                "edit": [ { "part": "cover", "title": "Cover", "choose": "shape", "settings": ["spin"], "hold": "size" }, { "part": "bad id!" }, { "part": "bg" } ],
+                "blocks": [ { "type": "cover", "part": "cover" }, { "type": "bottomBar", "style": "pills", "glass": true, "height": 999 } ] },
+              "mini": { "blocks": [ { "type": "title" }, { "type": "button", "action": "playPause" } ] } }
+        """
+        val skin = skin(text)!!
+        val player = skin.player!!
+        assertEquals(listOf("cover", "bg"), player.edit.map { it.id })
+        assertEquals(SkinEditPart("cover", "Cover", "shape", listOf("spin"), "size"), player.edit[0])
+        assertEquals("Bg", player.edit[1].title)
+        assertEquals(setOf("cover"), player.partIds)
+        val bar = player.blocks[1] as SkinBlock.BottomBar
+        assertEquals(BottomBarKind.Pills, bar.kind)
+        assertEquals(160.dp, bar.height)
+        assertTrue(player.frosted)
+        val mini = skin.mini!!
+        assertEquals("mini", mini.id)
+        // a mini player that names no background keeps mochy's glass
+        assertEquals(SkinBackground.Tones, mini.background)
+        assertTrue(skin.restyles)
+    }
+
+    @Test
+    fun `custom queue cards, dynamic covers, tappable boxes, volume and extra controls`() {
+        val text = """
+            { "id": "p", "name": "P",
+              "player": {
+                "keyframes": { "pop": { "from": { "scale": 0.9 }, "to": { "scale": 1 } } },
+                "blocks": [
+                  { "type": "box", "glass": true, "direction": "row", "action": "queue", "when": "@hasNext", "on": { "queue": "pop" },
+                    "blocks": [
+                      { "type": "image", "image": "{nextCover}", "fallback": "fallback.png", "width": 44, "height": 44 },
+                      { "type": "image", "image": "{next3Cover}", "width": 32, "height": 32 },
+                      { "type": "image", "image": "{prevCover}", "width": 32, "height": 32 },
+                      { "type": "image", "image": "{cover}", "width": 32, "height": 32 },
+                      { "type": "text", "text": "{next} · {next2Artist} · {next2Length} · {prev} · {queueLeft} · {queueTitle}" }
+                    ] },
+                  { "type": "queue", "limit": 99, "covers": true, "coverSize": 100, "times": true, "numbers": true, "tap": "queue", "height": 220, "empty": "All done" },
+                  { "type": "volume", "style": "pill", "icons": false },
+                  { "type": "button", "action": "queue" },
+                  { "type": "button", "action": "forward10" },
+                  { "type": "button", "action": "rewind" },
+                  { "type": "button", "action": "more" },
+                  { "type": "button", "action": "artist" },
+                  { "type": "button", "action": "album" },
+                  { "type": "text", "text": "hi-res", "when": "@lossless" },
+                  { "type": "text", "text": "loop one", "when": "@repeatOne" },
+                  { "type": "text", "text": "back", "when": "@prev" }
+                ] } }
+        """
+        val player = skin(text)!!.player!!
+        val card = player.blocks[0] as SkinBlock.Styled
+        val box = card.inner as SkinBlock.Box
+        assertEquals(SkinTarget.Control(ButtonKind.Queue), box.target)
+        assertEquals(SkinPictureSource.QueueCover(1), (box.blocks[0] as SkinBlock.Picture).source)
+        assertEquals("fallback.png", (box.blocks[0] as SkinBlock.Picture).fallback)
+        assertEquals(SkinPictureSource.QueueCover(3), (box.blocks[1] as SkinBlock.Picture).source)
+        assertEquals(SkinPictureSource.QueueCover(-1), (box.blocks[2] as SkinBlock.Picture).source)
+        assertEquals(SkinPictureSource.CurrentCover, (box.blocks[3] as SkinBlock.Picture).source)
+        assertTrue(player.queue)
+        assertTrue(player.audio)
+        assertTrue(player.playerFields)
+        assertEquals(setOf(SkinEvent.Queue), player.events)
+        assertEquals(setOf(SkinFlag.HasNext, SkinFlag.HasPrev, SkinFlag.RepeatOne, SkinFlag.Lossless), player.flags)
+
+        val queue = player.blocks[1] as SkinBlock.QueueList
+        assertEquals(20, queue.limit)
+        assertEquals(72.dp, queue.coverSize)
+        assertTrue(queue.times)
+        assertTrue(queue.numbers)
+        assertEquals(QueueTap.Queue, queue.tap)
+        assertEquals(220.dp, queue.height)
+        assertEquals("All done", queue.empty)
+
+        val volume = player.blocks[2] as SkinBlock.Volume
+        assertEquals(ProgressStyle.Pill, volume.style)
+        assertFalse(volume.icons)
+
+        assertEquals(
+            listOf(ButtonKind.Queue, ButtonKind.Forward, ButtonKind.Rewind, ButtonKind.OtherMenu, ButtonKind.Artist, ButtonKind.Album),
+            (3..8).map { ((player.blocks[it] as SkinBlock.Button).target as SkinTarget.Control).kind },
+        )
+    }
+
+    @Test
+    fun `a plain layout without queue or lossless fields doesn't subscribe to them`() {
+        val player = skin("""{ "id": "p", "name": "P", "player": { "blocks": [ { "type": "title" }, { "type": "image", "image": "pic.png" } ] } }""")!!.player!!
+        assertFalse(player.queue)
+        assertFalse(player.audio)
+        assertFalse(player.playerFields)
+        assertEquals(SkinPictureSource.Asset("pic.png"), (player.blocks[1] as SkinBlock.Picture).source)
+    }
+
+    @Test
+    fun `a surface block parses safe zip assets and blocks traversal or web modules`() {
+        val text = """
+            { "id": "arcade", "name": "Arcade", "player": { "blocks": [
+              { "type": "surface", "asset": "game.wad", "extras": ["mod.pk3", "../escape.wad", "bad.apk"], "title": "RETRO", "controls": "overlay", "aspect": "4:3", "crisp": false, "corner": 16 }
+            ] } }
+        """
+        val player = skin(text, files = File("/data/arcade"))!!.player!!
+        val surface = player.blocks.single() as SkinBlock.Surface
+        assertEquals("game.wad", surface.asset)
+        assertEquals(listOf("mod.pk3"), surface.extras)
+        assertEquals("RETRO", surface.title)
+        assertEquals(SurfaceControls.Overlay, surface.controls)
+        assertEquals(4f / 3f, surface.aspect.ratio!!, 0.001f)
+        assertEquals(SurfaceFit.Stretch, surface.fitting)
+        assertEquals(SurfaceFullscreen.Button, surface.fullscreen)
+        assertFalse(surface.crisp)
+        assertEquals(16.dp, surface.corner)
+        // a web module without a zip cannot embed a live surface
+        assertNull(skin(text, base = "https://mod.dev"))
+        // path traversal or forbidden extension on the main asset drops the block
+        val traversal = """{ "id": "bad", "name": "Bad", "player": { "blocks": [ { "type": "surface", "asset": "../secret.wad" } ] } }"""
+        assertNull(skin(traversal, files = File("/data/bad")))
+        val remote = """{ "id": "bad", "name": "Bad", "player": { "blocks": [ { "type": "surface", "asset": "https://evil.example/a.wad" } ] } }"""
+        assertNull(skin(remote, files = File("/data/bad")))
+    }
+
+    @Test
+    fun `a surface reads its fit, shape and fullscreen from settings with fallbacks`() {
+        val text = """
+            { "id": "arcade", "name": "Arcade", "player": { "blocks": [
+              { "type": "surface", "controls": "${'$'}pad|overlay", "aspect": "${'$'}screen|fill", "fit": "${'$'}scale", "fullscreen": "start" }
+            ] } }
+        """
+        val surface = skin(text, files = File("/data/arcade"))!!.player!!.blocks.single() as SkinBlock.Surface
+        assertEquals(SurfaceControls.Overlay, surface.controls)
+        assertTrue(surface.aspect.fill)
+        // no fit given: a filled screen keeps the whole frame
+        assertEquals(SurfaceFit.Contain, surface.fitting)
+        assertEquals(SurfaceFullscreen.Start, surface.fullscreen)
+
+        val picked = surface.with(mapOf("pad" to "none", "screen" to "16:10", "scale" to "pixel"))
+        assertEquals(SurfaceControls.None, picked.controls)
+        assertEquals(1.6f, picked.aspect.ratio!!, 0.001f)
+        assertFalse(picked.aspect.fill)
+        assertEquals(SurfaceFit.Pixel, picked.fitting)
+        // a setting that isn't a valid value keeps the fallback, and "frame" takes the module's own shape
+        assertEquals(SurfaceControls.Overlay, surface.with(mapOf("pad" to "sideways")).controls)
+        assertNull(surface.with(mapOf("screen" to "frame")).aspect.ratio)
+        // only the surface's own options can be bound
+        assertEquals(setOf("controls", "aspect", "fit"), surface.bound.keys)
+    }
+
+    @Test
+    fun `callers, bubble menu, floating lyrics, sheets, app background and blur blocks parse safely`() {
+        val text = """
+            {
+              "id": "fullapp", "name": "Full App",
+              "look": { "blur": "true" },
+              "floating": {
+                "bubble": ["#CC141418", "#CC241838"],
+                "gradient": "diagonal",
+                "ink": "#FFFFFF",
+                "corner": 24,
+                "tail": false,
+                "border": 1.5,
+                "coverShape": "rounded",
+                "coverCorner": 10,
+                "opacity": 0.92,
+                "blur": 24,
+                "fontSize": 15,
+                "weight": "bold",
+                "shadow": false,
+                "widthScale": 1.15
+              },
+              "sheet": {
+                "surface": "#E616161C",
+                "rowSurface": "#26FFFFFF",
+                "corner": 28,
+                "rowCorner": 16,
+                "dim": 0.65,
+                "stroke": 1
+              },
+              "appBackground": {
+                "type": "playingCover",
+                "blur": 44,
+                "dim": 0.4,
+                "screens": ["home", "library", "mochy_settings", "youtube_login"],
+                "layers": [
+                  { "type": "gradient", "colors": ["#33FF5CA8", "#00000000"], "opacity": 0.5 }
+                ]
+              },
+              "bar": {
+                "tabs": [
+                  "home",
+                  { "route": "history", "label": "History" },
+                  { "route": "youtube_login", "label": "Blocked" },
+                  { "page": "custom_settings", "label": "Prefs" }
+                ]
+              },
+              "player": {
+                "background": { "type": "coverBlur", "blur": 55, "dim": 0.3 },
+                "menuStyle": {
+                  "layout": "grid",
+                  "columns": 3,
+                  "backdropBlur": 18,
+                  "glass": 20,
+                  "atBottom": true,
+                  "showDefaults": true,
+                  "gap": 12
+                },
+                "menu": [
+                  { "title": "Sleep", "sheet": "sleepTimer", "when": "@playing", "accent": "accent" },
+                  { "title": "Output", "sheet": "output" },
+                  { "title": "Modal", "sheetPage": "quick" },
+                  { "title": "EQ", "route": "equalizer" },
+                  { "title": "BadRoute", "route": "youtube_login" },
+                  { "title": "Toggle glow", "toggle": "glow" },
+                  { "title": "Toggle blur", "toggleSetting": "blur" },
+                  { "title": "BadSetting", "toggleSetting": "innerTubeCookie" }
+                ],
+                "blocks": [
+                  { "type": "blur", "radius": 28, "direction": "bottomToTop", "height": 100, "corner": 24, "steps": 6 },
+                  { "type": "box", "glass": { "blur": 26, "progressive": "topToBottom", "ramp": 1.3, "outline": true, "bleed": true }, "blocks": [
+                    { "type": "lyrics", "style": "flow", "height": 220, "blur": 3.5, "pastBlur": 5, "nextBlur": 2, "edgeFade": true, "gap": 10, "weight": "semibold", "activeScale": 1.12, "pastOpacity": 0.3, "nextOpacity": 0.65, "linesAbove": 2, "sweep": true, "translation": true, "seek": true }
+                  ] },
+                  { "type": "button", "sheet": "speed" },
+                  { "type": "button", "sheetPage": "quick" },
+                  { "type": "button", "action": "download" },
+                  { "type": "button", "action": "pin" },
+                  { "type": "button", "action": "radio" },
+                  { "type": "button", "action": "volumeUp" },
+                  { "type": "button", "route": "audio_lab" },
+                  { "type": "button", "toggleSetting": "skipSilence" }
+                ]
+              },
+              "pages": [
+                {
+                  "id": "custom_settings",
+                  "title": "My Settings",
+                  "replaces": ["mochy_settings", "youtube_login", "modules"],
+                  "background": { "type": "ambient", "dim": 0.25 },
+                  "blocks": [
+                    { "type": "settingsSearch", "glass": 20 },
+                    { "type": "settingsCategories", "layout": "grid", "columns": 2, "categories": ["audio_lab", "playback"] },
+                    { "type": "appSetting", "key": "blur" },
+                    { "type": "appSetting", "key": "innerTubeCookie" },
+                    { "type": "appSetting", "category": "playback" },
+                    { "type": "settingsLink", "target": "audio_lab", "title": "Sound" },
+                    { "type": "settingsLink", "target": "backup", "title": "Blocked" },
+                    { "type": "moduleSettingsPages" },
+                    { "type": "tabs", "setting": "tab", "items": [ { "value": "songs", "label": "Songs" }, { "value": "playlists", "label": "Playlists" } ] },
+                    { "type": "artistBanner", "height": 340, "edgeBlur": true, "motion": true },
+                    { "type": "bio", "maxLines": 5, "expandable": true },
+                    { "type": "playlists", "source": "all", "layout": "grid", "columns": 2 },
+                    { "type": "songs", "source": "liked", "layout": "list", "searchable": true, "showMenu": true, "when": "tab=songs" },
+                    { "type": "albums", "source": "library", "layout": "row" },
+                    { "type": "artists", "source": "liked", "layout": "grid", "columns": 3 },
+                    { "type": "nowPlaying", "glass": 24, "showLyrics": true },
+                    { "type": "lyrics", "height": 180, "blur": 2.5, "sweep": true, "seek": true },
+                    { "type": "actionButton", "text": "Sleep timer", "sheet": "sleepTimer" },
+                    { "type": "actionButton", "text": "Quick sheet", "sheetPage": "quick" },
+                    { "type": "searchBar", "placeholder": "Find music" },
+                    { "type": "speedDial", "layout": "grid", "columns": 3 },
+                    { "type": "stats", "glass": 18 },
+                    { "type": "blur", "radius": 24, "direction": "radial", "height": 64 },
+                    { "type": "row", "gap": 12, "blocks": [
+                      { "type": "actionButton", "text": "Play", "action": "playPause" },
+                      { "type": "actionButton", "text": "Next", "action": "next" }
+                    ] }
+                  ]
+                },
+                { "id": "quick", "title": "Quick", "blocks": [ { "type": "heading", "text": "Quick Sheet" } ] }
+              ]
+            }
+        """
+        val s = skin(text, files = File("/data/fullapp"))!!
+
+        // floating lyrics skin
+        val fl = s.floating!!
+        assertEquals(2, fl.bubble.size)
+        assertEquals(GradientKind.Diagonal, fl.gradient)
+        assertEquals(24.dp, fl.corner)
+        assertFalse(fl.tail)
+        assertEquals(CoverShape.Rounded, fl.coverShape)
+        assertEquals(24f, fl.blur)
+        assertEquals(1.15f, fl.widthScale, 0.001f)
+
+        // sheet style
+        val sh = s.sheet!!
+        assertEquals(28.dp, sh.corner)
+        assertEquals(16.dp, sh.rowCorner)
+        assertEquals(0.65f, sh.dim!!, 0.001f)
+
+        // app-wide background
+        val abg = s.appBackground!!
+        assertTrue(abg.background is PageBackground.PlayingCover)
+        assertEquals(1, abg.layers.size)
+        assertTrue("home" in abg.screens)
+        assertTrue("mochy_settings" in abg.screens)
+
+        // nav bar safe route tab (blocked youtube_login dropped, settings auto-kept)
+        val barTargets = s.bar!!.tabs.map { it.target }
+        assertTrue(BarTarget.Route("history") in barTargets)
+        assertFalse(barTargets.any { it is BarTarget.Route && it.route.contains("login") })
+        assertTrue(BarTarget.Tab("settings") in barTargets)
+
+        // player coverBlur, bubble menuStyle, menu callers (unsafe route & setting dropped)
+        val player = s.player!!
+        assertEquals(SkinBackground.CoverBlur(55f, 0.3f), player.background)
+        val ms = player.menuStyle!!
+        assertEquals(SkinMenuLayout.Grid, ms.layout)
+        assertEquals(3, ms.columns)
+        assertEquals(18f, ms.backdropBlur)
+        assertTrue(ms.atBottom)
+        assertEquals(6, player.menu.size)
+        assertEquals(SkinTarget.Action(ActionTarget.Sheet(SheetKind.SleepTimer)), player.menu[0].target)
+        assertEquals(SkinCondition("@playing", null, false), player.menu[0].condition)
+        assertEquals(SkinTarget.Action(ActionTarget.Sheet(SheetKind.ModulePage, "quick")), player.menu[2].target)
+        assertEquals(SkinTarget.Action(ActionTarget.Route("equalizer")), player.menu[3].target)
+        assertEquals(SkinTarget.Action(ActionTarget.SetField("glow", null)), player.menu[4].target)
+        assertEquals(SkinTarget.Action(ActionTarget.SetAppSetting("blur", null)), player.menu[5].target)
+
+        // blur block, progressive glass box, upgraded flowing lyrics, and caller buttons
+        val blur = player.blocks[0] as SkinBlock.Blur
+        assertEquals(28f, blur.radius)
+        assertEquals(SkinBlurDirection.BottomToTop, blur.direction)
+        val box = player.blocks[1] as SkinBlock.Box
+        assertEquals(SkinBlurDirection.TopToBottom, box.glassConfig!!.progressive)
+        assertTrue(box.glassConfig!!.outline)
+        val lyr = box.blocks.single() as SkinBlock.Lyrics
+        assertTrue(lyr.flow)
+        assertEquals(3.5f, lyr.blur)
+        assertEquals(5f, lyr.pastBlur)
+        assertEquals(2f, lyr.nextBlur)
+        assertTrue(lyr.sweep)
+        assertTrue(lyr.translation)
+        assertTrue(lyr.seek)
+        assertEquals(2, lyr.linesAbove)
+
+        assertEquals(SkinTarget.Action(ActionTarget.Sheet(SheetKind.Speed)), (player.blocks[2] as SkinBlock.Button).target)
+        assertEquals(SkinTarget.Action(ActionTarget.Sheet(SheetKind.ModulePage, "quick")), (player.blocks[3] as SkinBlock.Button).target)
+        assertEquals(SkinTarget.Control(ButtonKind.Download), (player.blocks[4] as SkinBlock.Button).target)
+        assertEquals(SkinTarget.Control(ButtonKind.Pin), (player.blocks[5] as SkinBlock.Button).target)
+        assertEquals(SkinTarget.Control(ButtonKind.Radio), (player.blocks[6] as SkinBlock.Button).target)
+        assertEquals(SkinTarget.Control(ButtonKind.VolumeUp), (player.blocks[7] as SkinBlock.Button).target)
+        assertEquals(SkinTarget.Action(ActionTarget.Route("audio_lab")), (player.blocks[8] as SkinBlock.Button).target)
+        assertEquals(SkinTarget.Action(ActionTarget.SetAppSetting("skipsilence", null)), (player.blocks[9] as SkinBlock.Button).target)
+
+        // custom settings & full-app page blocks (forbidden appSetting & settingsLink dropped!)
+        val page = s.pages.first { it.id == "custom_settings" }
+        assertTrue(page.background is PageBackground.Ambient)
+        assertTrue(page.frosted)
+        assertTrue(page.blocks.any { it is PageBlock.SettingsSearch })
+        assertTrue(page.blocks.any { it is PageBlock.SettingsCategories })
+        assertEquals(2, page.blocks.count { it is PageBlock.AppSetting }) // innerTubeCookie dropped!
+        assertEquals(1, page.blocks.count { it is PageBlock.SettingsLink }) // backup dropped!
+        assertTrue(page.blocks.any { it is PageBlock.ModuleSettingsPages })
+        assertTrue(page.blocks.any { it is PageBlock.Tabs })
+        assertTrue(page.blocks.any { it is PageBlock.ArtistBanner })
+        assertTrue(page.blocks.any { it is PageBlock.Bio })
+        assertTrue(page.blocks.any { it is PageBlock.Playlists })
+        assertTrue(page.blocks.any { it is PageBlock.Conditional && it.inner is PageBlock.Songs })
+        assertTrue(page.blocks.any { it is PageBlock.Albums })
+        assertTrue(page.blocks.any { it is PageBlock.Artists })
+        assertTrue(page.blocks.any { it is PageBlock.NowPlaying })
+        assertTrue(page.blocks.any { it is PageBlock.Lyrics })
+        assertTrue(page.blocks.any { it is PageBlock.SearchBar })
+        assertTrue(page.blocks.any { it is PageBlock.SpeedDial })
+        assertTrue(page.blocks.any { it is PageBlock.Stats })
+        assertTrue(page.blocks.any { it is PageBlock.Blur })
+        assertTrue(page.blocks.any { it is PageBlock.Row })
+    }
+
+    @Test
+    fun `glass fallback parses hex string, object with tint rim sheen, and frosted as null`() {
+        val objJson = """
+            {
+              "id": "lg", "name": "Liquid Glass",
+              "glass": {
+                "shader": "glass.agsl", "blur": 7, "margin": 22,
+                "fallback": { "tint": "#B812141A", "rim": "#44FFFFFF", "sheen": 0.14 }
+              }
+            }
+        """
+        val g1 = skin(objJson, files = File("/data/lg"))!!.glass!!
+        assertEquals(SkinColor.Fixed(Color(0xB812141A.toInt())), g1.fallback!!.tint)
+        assertEquals(SkinColor.Fixed(Color(0x44FFFFFF)), g1.fallback!!.rim)
+        assertEquals(0.14f, g1.fallback!!.sheen, 0.0001f)
+
+        val strJson = """{ "id": "lg", "name": "LG", "glass": { "shader": "glass.agsl", "fallback": "#AA101218" } }"""
+        val g2 = skin(strJson, files = File("/data/lg"))!!.glass!!
+        assertEquals(SkinColor.Fixed(Color(0xAA101218.toInt())), g2.fallback!!.tint)
+        assertNull(g2.fallback!!.rim)
+
+        val frostedJson = """{ "id": "lg", "name": "LG", "glass": { "shader": "glass.agsl", "fallback": "frosted" } }"""
+        val g3 = skin(frostedJson, files = File("/data/lg"))!!.glass!!
+        assertNull(g3.fallback)
     }
 }

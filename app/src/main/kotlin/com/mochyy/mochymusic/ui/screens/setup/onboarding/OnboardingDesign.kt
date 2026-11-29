@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -72,6 +74,9 @@ internal object Onb {
     /** room the sheet's handle needs above the page */
     val TopClearance = 52.dp
 }
+
+/** what went wrong, soft enough to sit on the dark pages */
+internal val OnbError = Color(0xFFFF8A80)
 
 /** title tracking as tight as home's headings, the old looser values made them read wider than the text around them */
 internal val OnbTitleTracking = (-0.04).em
@@ -182,7 +187,8 @@ internal fun OnbButton(
                 val s = if (pressed && enabled) 0.97f else 1f
                 scaleX = s
                 scaleY = s
-                alpha = if (enabled) 1f else 0.45f
+                // a button that can't be pressed yet sinks well back into the page, so it never reads as ready
+                alpha = if (enabled) 1f else 0.25f
             }
             .clip(CircleShape)
             .background(if (style == OnbButtonStyle.Primary) Onb.ButtonPrimary else Onb.ButtonSecondary)
@@ -201,13 +207,16 @@ internal fun OnbButton(
     }
 }
 
-/** round single-line field for the username on the profile pages */
+/** round single-line field, for the username on the profile pages and the import's playlist link */
 @Composable
 internal fun OnbTextField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    onDone: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     BasicTextField(
         value = value,
@@ -215,18 +224,24 @@ internal fun OnbTextField(
         singleLine = true,
         textStyle = TextStyle(color = Color.White, fontFamily = InterFontFamily, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.03).em),
         cursorBrush = SolidColor(Color.White),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done),
+        keyboardActions = if (onDone != null) KeyboardActions(onDone = { onDone() }) else KeyboardActions.Default,
         modifier = modifier,
         decorationBox = { inner ->
-            Box(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(CircleShape)
                     .background(Onb.Field)
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(start = 20.dp, end = if (trailing != null) 8.dp else 20.dp)
+                    .heightIn(min = 50.dp),
             ) {
-                if (value.isEmpty()) Text(placeholder, color = Onb.Faint, fontSize = 16.sp)
-                inner()
+                Box(modifier = Modifier.weight(1f).padding(vertical = 14.dp)) {
+                    if (value.isEmpty()) Text(placeholder, color = Onb.Faint, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    inner()
+                }
+                trailing?.invoke()
             }
         },
     )
@@ -257,30 +272,6 @@ internal fun OnbCard(
             ),
     ) {
         content()
-    }
-}
-
-/** big circle glyph, a title and a line of detail, used for import, import and sync, import from backup */
-@Composable
-internal fun OnbChoiceCard(
-    icon: Painter,
-    title: String,
-    description: String,
-    onClick: () -> Unit,
-) {
-    OnbCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
-        Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PageBadge(icon = icon, size = 56.dp)
-            Spacer(Modifier.width(18.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text(description, color = Onb.Subtitle, fontSize = 12.sp, lineHeight = 15.sp)
-            }
-        }
     }
 }
 

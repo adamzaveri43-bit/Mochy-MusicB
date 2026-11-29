@@ -116,7 +116,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
 import java.util.UUID
 
-private val CoverRoutes = listOf("album/", "local_playlist/", "online_playlist/", "auto_playlist/")
+private val CoverRoutes = listOf("album/", "local_playlist/", "online_playlist/", "auto_playlist/", "module_store/")
 
 private fun String?.opensFromCover(): Boolean = this != null && CoverRoutes.any { startsWith(it) }
 
@@ -198,7 +198,11 @@ private fun NavGraphBuilder.composable(
     exitTransition = { motionExit { exitTransition?.invoke(this) } },
     popEnterTransition = { motionEnter { popEnterTransition?.invoke(this) } },
     popExitTransition = { motionExit { popExitTransition?.invoke(this) } },
-    content = content,
+    // a module's page can stand in for any page here, every route at once (ModuleTakeover)
+    content = { entry ->
+        val scope = this
+        com.mochyy.mochymusic.ui.screens.settings.modules.ModuleTakeover(route, entry) { scope.content(entry) }
+    },
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -314,6 +318,14 @@ fun NavGraphBuilder.navigationBuilder(
         com.mochyy.mochymusic.ui.screens.library.LibraryRecentlyAddedScreen(navController = navController)
     }
 
+    // one genre from the Library's Genres tab: the songs on the phone tagged with it
+    coverSourceComposable(
+        route = "local_genre/{name}",
+        arguments = listOf(navArgument("name") { type = NavType.StringType }),
+    ) {
+        com.mochyy.mochymusic.ui.screens.library.LibraryGenreScreen(navController = navController)
+    }
+
     // The Library's Local and Cached tabs open these: the same pages again, counting only that
     // tab's songs. "library/local/albums", "library/cached/albums" and so on.
     com.mochyy.mochymusic.viewmodels.LibraryShelfKind.entries.forEach { shelf ->
@@ -424,6 +436,10 @@ fun NavGraphBuilder.navigationBuilder(
         com.mochyy.mochymusic.ui.screens.settings.integrations.discord.DiscordScreen(navController = navController)
     }
 
+    composable(com.mochyy.mochymusic.ui.screens.settings.integrations.backup.BackupRoute) {
+        com.mochyy.mochymusic.ui.screens.settings.integrations.backup.BackupScreen(navController = navController)
+    }
+
     composable(
         route = com.mochyy.mochymusic.ui.screens.settings.integrations.ScrobbleServiceRoute,
         arguments = listOf(navArgument("site") { type = NavType.StringType }),
@@ -505,9 +521,6 @@ fun NavGraphBuilder.navigationBuilder(
         com.mochyy.mochymusic.ui.screens.settings.importsync.AccountImportScreen(navController = navController)
     }
 
-    composable(com.mochyy.mochymusic.ui.screens.settings.importsync.YouTubeLoginRoute) {
-        com.mochyy.mochymusic.ui.screens.settings.importsync.YouTubeLoginScreen(navController = navController)
-    }
 
     composable("equalizer") {
         com.mochyy.mochymusic.ui.screens.equalizer.EqualizerScreen(navController = navController)
@@ -529,6 +542,22 @@ fun NavGraphBuilder.navigationBuilder(
         com.mochyy.mochymusic.ui.screens.audiolab.AudioFxScreen(navController = navController)
     }
 
+    composable("audio_stage") {
+        com.mochyy.mochymusic.ui.screens.audiolab.stage.StageScreen(navController = navController)
+    }
+
+    composable("audio_mixer") {
+        com.mochyy.mochymusic.ui.screens.audiolab.mixer.MixerScreen(navController = navController)
+    }
+
+    composable("audio_mixer_bus/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) { entry ->
+        com.mochyy.mochymusic.ui.screens.audiolab.mixer.BusScreen(navController = navController, busId = entry.arguments?.getInt("id") ?: 0)
+    }
+
+    composable("audio_liveprog/{uid}", arguments = listOf(navArgument("uid") { type = NavType.LongType })) { entry ->
+        com.mochyy.mochymusic.ui.screens.audiolab.mixer.LiveprogEditorScreen(navController = navController, uid = entry.arguments?.getLong("uid") ?: 0L)
+    }
+
     composable("audio_quality") {
         com.mochyy.mochymusic.ui.screens.audiolab.AudioQualityScreen(navController = navController)
     }
@@ -540,8 +569,27 @@ fun NavGraphBuilder.navigationBuilder(
     composable(com.mochyy.mochymusic.ui.screens.settings.modules.ModulesRoute) {
         com.mochyy.mochymusic.ui.screens.settings.modules.ModulesScreen(navController = navController)
     }
-    composable(com.mochyy.mochymusic.ui.screens.settings.modules.ModuleBrowserRoute) {
+    // a module's card grows into its store page like a playlist's cover, and the store recedes behind it
+    coverSourceComposable(com.mochyy.mochymusic.ui.screens.settings.modules.ModuleBrowserRoute) {
         com.mochyy.mochymusic.ui.screens.settings.modules.ModuleBrowserScreen(navController = navController)
+    }
+    composable(
+        route = com.mochyy.mochymusic.ui.screens.settings.modules.ModuleStoreRoutePattern,
+        arguments = listOf(navArgument("post") { type = NavType.StringType }),
+        enterTransition = { fadeIn(tween(300)) },
+        popExitTransition = {
+            scaleOut(animationSpec = tween(260), targetScale = 0.82f, transformOrigin = TransformOrigin(0.5f, 0.22f)) + fadeOut(tween(180))
+        },
+    ) { entry ->
+        // the store page borrows the browser's list, so opening a module never waits on the feed again
+        val browser = remember(entry) { navController.getBackStackEntry(com.mochyy.mochymusic.ui.screens.settings.modules.ModuleBrowserRoute) }
+        CompositionLocalProvider(LocalNavAnimatedContentScope provides this) {
+            com.mochyy.mochymusic.ui.screens.settings.modules.ModuleStoreScreen(
+                navController = navController,
+                post = entry.arguments?.getString("post").orEmpty(),
+                viewModel = hiltViewModel(browser),
+            )
+        }
     }
 
     composable(
@@ -727,10 +775,14 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable(
-        route = "local_playlist/{playlistId}",
+        route = "local_playlist/{playlistId}?mixIt={mixIt}",
         arguments = listOf(
             navArgument("playlistId") {
                 type = NavType.StringType
+            },
+            navArgument("mixIt") {
+                type = NavType.BoolType
+                defaultValue = false
             },
         ),
         enterTransition = { fadeIn(tween(300)) },

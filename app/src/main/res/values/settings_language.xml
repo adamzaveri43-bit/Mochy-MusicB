@@ -15,6 +15,8 @@
     <string name="appearance_shader_desc">Glow on sung lyrics (and Style 2\'s letter wave)</string>
     <string name="appearance_bloom">High quality bloom</string>
     <string name="appearance_bloom_desc">Extra soft bloom pass on lyrics</string>
+    <string name="appearance_lyrics_soft_light">Tinted lyrics</string>
+    <string name="appearance_lyrics_soft_light_desc">Lines that aren\'t being sung take on the cover\'s colours. Turn it off if the lyrics feel slow</string>
     <string name="appearance_format_badge">Audio format badge</string>
     <string name="appearance_format_badge_desc">What the song is playing as, beside its title</string>
     <string name="appearance_sample_rate">Show sample rate</string>
@@ -44,7 +46,6 @@
     <string name="spotify_canvas_signed_out">Not signed in</string>
     <string name="spotify_canvas_sign_in">Sign in to Spotify</string>
     <string name="spotify_canvas_sign_out">Sign out</string>
-    <string name="spotify_canvas_sign_in_subtitle">On Spotify\'s own page. Mochy only uses it to find canvases</string>
     <string name="spotify_canvas_note">Your sign-in stays in Mochy on this phone, and Spotify import uses the same one. Spotify doesn\'t officially allow this, so use it at your own risk.</string>
     <string name="appearance_global">Global Appearance</string>
     <string name="appearance_blur">Blur</string>
@@ -237,4 +238,11 @@
     <string name="settings_floating_lyrics">Floating lyrics</string>
     <string name="settings_floating_lyrics_desc">Keep the line being sung in a little bubble over other apps</string>
     <string name="settings_floating_lyrics_detail">Tap the cover for play and pause, or hold it to open Mochy. Drag it and it snaps to the nearest edge. Drop it on Close to hide it until you\'re back in Mochy, or on Don\'t show again to turn it off.</string>
+    <string name="settings_notification_lyrics">Lyrics in the notification</string>
+    <string name="settings_notification_lyrics_desc">The line being sung shows as the song title in the notification and on the lock screen while the screen is on. Apps that read what\'s playing see it too</string>
+    <string name="settings_island_lyrics">Lyrics on the island</string>
+    <string name="settings_island_lyrics_desc">The line being sung shows on HyperOS\'s island, or in the status bar on other phones, while music plays and the screen is on</string>
+    <string name="settings_island_lyrics_permission">Turn on live updates for Mochy so the lyrics can show on the island</string>
+    <string name="island_lyrics_channel">Lyrics on the island</string>
+    <string name="island_lyrics_song">%1$s · %2$s</string>
 </resources>

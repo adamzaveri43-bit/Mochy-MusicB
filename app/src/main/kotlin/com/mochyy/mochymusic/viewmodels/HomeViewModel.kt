@@ -84,7 +84,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-import kotlin.random.Random
 
 data class DailyDiscoverItem(
     val seed: Song,
@@ -109,7 +108,6 @@ class HomeViewModel @Inject constructor(
 
     val isRefreshing = MutableStateFlow(false)
     val isLoading = MutableStateFlow(false)
-    val isRandomizing = MutableStateFlow(false)
 
     private val quickPicksEnum = context.dataStore.data.map {
         it[QuickPicksKey].toEnum(QuickPicks.QUICK_PICKS)
@@ -134,7 +132,7 @@ class HomeViewModel @Inject constructor(
     val libraryArtists = database.artists(com.mochyy.mochymusic.constants.ArtistSortType.CREATE_DATE, true)
         .map { artists -> artists.filter { it.artist.isYouTubeArtist }.take(5) }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Lazily, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
     val homePage = MutableStateFlow<HomePage?>(null)
     val explorePage = MutableStateFlow<ExplorePage?>(null)
     val communityPlaylists = MutableStateFlow<List<CommunityPlaylistItem>?>(null)
@@ -219,16 +217,27 @@ class HomeViewModel @Inject constructor(
     val lastPlayedSong = database.recentEvents(1)
         .map { it.firstOrNull()?.song?.toMediaMetadata() }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
 
+    // what you pinned, the same pins Library shows; Home lists them in their own row
+    val pinnedItems: StateFlow<List<YTItem>> = database.pinnedItems()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    // youtube's own speed dial shelf, pulled out of the feed so it can live behind the hero
+    private val youTubeSpeedDial = homePage
+        .map { page -> page?.sections?.firstOrNull { it.isSpeedDial }?.items.orEmpty() }
+        .distinctUntilChanged()
+
+    // your pins first, then youtube's speed dial; only a short one gets topped up from what you play
     val speedDialItems: StateFlow<List<YTItem>> =
         combine(
-            database.speedDialDao.getAll(),
+            pinnedItems,
+            youTubeSpeedDial,
             keepListening,
             quickPicks
-        ) { pinned, keepListening, quick ->
-            val pinnedItems = pinned.map { it.toYTItem() }
-            val filled = pinnedItems.toMutableList()
+        ) { pinned, fromYouTube, keepListening, quick ->
+            val filled = (pinned + fromYouTube).distinctBy { it.id }.toMutableList()
             val targetSize = 27
 
             if (filled.size < targetSize) {
@@ -303,79 +312,8 @@ class HomeViewModel @Inject constructor(
                 }
             }
 
-            filled.take(targetSize)
-        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-
-    suspend fun getRandomItem(): YTItem? {
-        try {
-            isRandomizing.value = true
-
-            kotlinx.coroutines.delay(1000)
-
-            val userSongs = mutableListOf<YTItem>()
-            val otherSources = mutableListOf<YTItem>()
-
-            quickPicks.value?.let { items ->
-                items.forEach { item ->
-                    when (item) {
-                        is Song -> userSongs.add(SongItem(
-                            id = item.id,
-                            title = item.title,
-                            artists = item.artists.map { Artist(name = it.name, id = it.id) },
-                            thumbnail = item.thumbnailUrl ?: "",
-                            explicit = false
-                        ))
-                        is com.mochyy.mochymusic.db.entities.Playlist -> otherSources.add(com.music.innertube.models.PlaylistItem(
-                            id = item.id,
-                            title = item.title,
-                            author = Artist(name = "Local Playlist", id = null),
-                            songCountText = item.songCount.toString() + " songs",
-                            thumbnail = item.thumbnails.firstOrNull() ?: "",
-                            playEndpoint = null,
-                            shuffleEndpoint = null,
-                            radioEndpoint = null
-                        ))
-                        else -> {}
-                    }
-                }
-            }
-
-            keepListening.value?.let { items ->
-                items.forEach { item ->
-                    when (item) {
-                        is Song -> userSongs.add(SongItem(
-                            id = item.id,
-                            title = item.title,
-                            artists = item.artists.map { Artist(name = it.name, id = it.id) },
-                            thumbnail = item.thumbnailUrl ?: "",
-                            explicit = false
-                        ))
-                        is Album -> otherSources.add(AlbumItem(
-                            browseId = item.id,
-                            playlistId = item.album.playlistId ?: "",
-                            title = item.title,
-                            artists = item.artists.map { Artist(name = it.name, id = it.id) },
-                            year = item.album.year,
-                            thumbnail = item.thumbnailUrl ?: ""
-                        ))
-                        else -> {}
-                    }
-                }
-            }
-
-            otherSources.addAll(allYtItems.value)
-
-            val item = if (userSongs.isNotEmpty() && (otherSources.isEmpty() || Random.nextFloat() < 0.8f)) {
-                userSongs.distinctBy { it.id }.shuffled().firstOrNull()
-            } else {
-                otherSources.distinctBy { it.id }.shuffled().firstOrNull()
-            } ?: userSongs.firstOrNull() ?: otherSources.firstOrNull()
-
-            return item
-        } finally {
-            isRandomizing.value = false
-        }
-    }
+            filled
+        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val accountName = MutableStateFlow("Guest")
     val accountImageUrl = MutableStateFlow<String?>(null)
@@ -396,15 +334,14 @@ class HomeViewModel @Inject constructor(
         val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
         val hideExplicit = context.dataStore.get(HideExplicitKey, false)
 
-        val playEvents = database.events().first()
+        // read bounded recent/top plays plus bare song ids instead of loading every joined event row into ram
+        val recent = database.recentEvents(100).first().map { it.song }.distinctBy { it.id }
+        val mostPlayed = database.mostPlayedSongs(0L, limit = 20).first()
         val likedSongs = database.likedSongsByCreateDateAsc().first()
-        val recent = playEvents.map { it.song }.distinctBy { it.id }
         if (recent.isEmpty() && likedSongs.isEmpty()) return
 
         // seeds from three directions, so the cards don't all orbit one song: something you liked,
         // something you play all the time, something you played just now. one seed per artist.
-        val playCounts = playEvents.groupingBy { it.song.id }.eachCount()
-        val mostPlayed = recent.sortedByDescending { playCounts[it.id] ?: 0 }
         val hidden = NotRecommended.songs
         val seeds = buildList<Song> {
             fun takeFrom(songs: List<Song>, count: Int) {
@@ -424,7 +361,7 @@ class HomeViewModel @Inject constructor(
         }
 
         // anything you've already heard isn't much of a discovery
-        val heard = recent.mapTo(HashSet()) { it.id }
+        val heard = database.allPlayedSongIds().toHashSet()
         val hideAi = hidesAi()
         val items = java.util.Collections.synchronizedList(mutableListOf<DailyDiscoverItem>())
 
@@ -600,7 +537,7 @@ class HomeViewModel @Inject constructor(
             merged.add(0, likedPlaylistEntity)
         }
 
-        recentlyPlayed.value = merged.take(15)
+        recentlyPlayed.value = merged.distinctBy { it.id }.take(15)
     }
 
     private suspend fun loadMostPlayedForHome() {
@@ -614,7 +551,7 @@ class HomeViewModel @Inject constructor(
     }
 
     private suspend fun loadRecentHistory() {
-        recentHistorySongs.value = database.recentEvents(15).first().map { it.song }
+        recentHistorySongs.value = database.recentEvents(15).first().map { it.song }.distinctBy { it.id }
     }
 
     private suspend fun loadAllTimeHits() {
@@ -1061,13 +998,18 @@ class HomeViewModel @Inject constructor(
         isLoading.value = false
 
         val offlineMode = context.dataStore.get(OfflineModeKey, false)
-        if (!offlineMode) {
-            // set the cookie here rather than trusting the account collector to have run first;
-            // when it lost that race the account playlists were silently skipped
-            context.dataStore.get(InnerTubeCookieKey, "").takeIf { it.isNotEmpty() }?.let { YouTube.cookie = it }
-            loadNetworkDataPhase()
-        } else if (starterSongs.value == null) {
-            starterSongs.value = emptyList()
+        try {
+            if (!offlineMode) {
+                // set the cookie here rather than trusting the account collector to have run first;
+                // when it lost that race the account playlists were silently skipped
+                context.dataStore.get(InnerTubeCookieKey, "").takeIf { it.isNotEmpty() }?.let { YouTube.cookie = it }
+                loadNetworkDataPhase()
+            } else if (starterSongs.value == null) {
+                starterSongs.value = emptyList()
+            }
+        } finally {
+            // drop raw artist pages once the rows built from them are published
+            artistPages.clear()
         }
         lastLoadAt = SystemClock.elapsedRealtime()
     }
@@ -1187,12 +1129,28 @@ class HomeViewModel @Inject constructor(
                 launchSafely { loadArtistVideos() }
             }
         } finally {
+            artistPages.clear()
             listeningRefresh.unlock()
         }
     }
 
     private var listening: Job? = null
     private var listeningTo: PlayerConnection? = null
+    private val unregisterMemoryTrim = com.mochyy.mochymusic.utils.AppMemory.register { level ->
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            artistPages.clear()
+            if (selectedChip.value == null) previousHomePage.value = null
+        }
+    }
+
+    override fun onCleared() {
+        unregisterMemoryTrim()
+        artistPages.clear()
+        listening?.cancel()
+        listening = null
+        listeningTo = null
+        super.onCleared()
+    }
 
     /** follows the player to tell skips from songs played through; see [ListeningSignals] */
     fun attachPlayer(connection: PlayerConnection) {

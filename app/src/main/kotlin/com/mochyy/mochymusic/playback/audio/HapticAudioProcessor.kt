@@ -19,8 +19,13 @@ class HapticAudioProcessor(
     private var sampleRate = 0
     private var channelCount = 0
     private var encoding = C.ENCODING_INVALID
+    // what configure asked for, taken up at the next flush: until then the audio still arriving is in the last song's format
+    private var pendingFormat = AudioProcessor.AudioFormat.NOT_SET
 
     private var outputBuffer: ByteBuffer = EMPTY_BUFFER
+    // kept and reused: getOutput hands outputBuffer back as empty, so sizing against it made a new direct buffer for every block of audio
+    private var buffer: ByteBuffer = EMPTY_BUFFER
+    private var pcm = ShortArray(0)
     private var inputEnded = false
 
     @Volatile
@@ -45,18 +50,23 @@ class HapticAudioProcessor(
     private var filterState2: Double = 0.0
 
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        sampleRate = inputAudioFormat.sampleRate
-        channelCount = inputAudioFormat.channelCount
-        encoding = inputAudioFormat.encoding
-
-        if (encoding != C.ENCODING_PCM_16BIT) {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
-
+        pendingFormat = inputAudioFormat
         return inputAudioFormat
     }
 
     override fun isActive(): Boolean = true
+
+    fun canBypass(): Boolean = !enabled || sampleRate <= 0 || channelCount <= 0
+
+    // inspects audio in place without allocating or copying the direct buffer
+    fun inspect(inputBuffer: ByteBuffer) {
+        if (enabled && sampleRate > 0 && channelCount > 0 && inputBuffer.hasRemaining()) {
+            processHaptics(inputBuffer)
+        }
+    }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) {
@@ -77,47 +87,40 @@ class HapticAudioProcessor(
     private var filterState4: Double = 0.0
 
     private fun processHaptics(inputBuffer: ByteBuffer) {
-        inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
-
-        val frameCount = inputBuffer.remaining() / 2 / channelCount
-        val basePosition = inputBuffer.position()
+        val sampleCount = inputBuffer.remaining() / 2
+        val totalSamples = (sampleCount / channelCount) * channelCount
+        if (totalSamples <= 0) return
+        if (pcm.size < totalSamples) pcm = ShortArray(totalSamples)
+        inputBuffer.order(ByteOrder.nativeOrder())
+        inputBuffer.asShortBuffer().get(pcm, 0, totalSamples)
 
         var sumSquares = 0.0
-        repeat(frameCount) { frameIndex ->
-            repeat(channelCount) { channelIndex ->
-                val sampleIndex = basePosition + (frameIndex * channelCount + channelIndex) * 2
-                val sampleValue = inputBuffer.getShort(sampleIndex).toDouble()
-
-                val filteredValue = when (focus) {
-                    HapticFocus.BALANCE -> sampleValue
-                    HapticFocus.BASS -> {
-
-                        filterState1 = filterState1 + 0.034 * (sampleValue - filterState1)
-                        filterState1
-                    }
-                    HapticFocus.VOCAL -> {
-
-                        val hp = 0.959 * (filterState1 + sampleValue - filterState2)
-                        filterState2 = sampleValue
-                        filterState1 = hp
-
-                        val lp = filterState3 + 0.298 * (hp - filterState3)
-                        filterState3 = lp
-                        lp
-                    }
-                    HapticFocus.VIBE -> {
-
-                        filterState1 = filterState1 + 0.12 * (sampleValue - filterState1)
-                        filterState1
-                    }
+        val currentFocus = focus
+        for (i in 0 until totalSamples) {
+            val sampleValue = pcm[i].toDouble()
+            val filteredValue = when (currentFocus) {
+                HapticFocus.BALANCE -> sampleValue
+                HapticFocus.BASS -> {
+                    filterState1 += 0.034 * (sampleValue - filterState1)
+                    filterState1
                 }
-
-                sumSquares += filteredValue * filteredValue
+                HapticFocus.VOCAL -> {
+                    val hp = 0.959 * (filterState1 + sampleValue - filterState2)
+                    filterState2 = sampleValue
+                    filterState1 = hp
+                    val lp = filterState3 + 0.298 * (hp - filterState3)
+                    filterState3 = lp
+                    lp
+                }
+                HapticFocus.VIBE -> {
+                    filterState1 += 0.12 * (sampleValue - filterState1)
+                    filterState1
+                }
             }
+            sumSquares += filteredValue * filteredValue
         }
 
-        val totalSamples = frameCount * channelCount
-        val rms = if (totalSamples > 0) sqrt(sumSquares / totalSamples) else 0.0
+        val rms = sqrt(sumSquares / totalSamples)
 
         val maxRms = when (sensitivity) {
             HapticSensitivity.HIGH -> 6000.0
@@ -188,10 +191,16 @@ class HapticAudioProcessor(
         outputBuffer = EMPTY_BUFFER
         inputEnded = false
         smoothedAmplitude = 0f
+        if (pendingFormat != AudioProcessor.AudioFormat.NOT_SET) {
+            sampleRate = pendingFormat.sampleRate
+            channelCount = pendingFormat.channelCount
+            encoding = pendingFormat.encoding
+        }
     }
 
     @Deprecated("Deprecated in AudioProcessor")
     override fun reset() {
+        pendingFormat = AudioProcessor.AudioFormat.NOT_SET
         flush()
         sampleRate = 0
         channelCount = 0
@@ -199,12 +208,13 @@ class HapticAudioProcessor(
     }
 
     private fun replaceOutputBuffer(size: Int): ByteBuffer {
-        if (outputBuffer.capacity() < size) {
-            outputBuffer = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
+        if (buffer.capacity() < size) {
+            buffer = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
         } else {
-            outputBuffer.clear()
+            buffer.clear()
         }
-        return outputBuffer
+        outputBuffer = buffer
+        return buffer
     }
 
     companion object {

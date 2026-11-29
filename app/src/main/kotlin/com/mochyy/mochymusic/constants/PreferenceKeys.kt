@@ -24,6 +24,8 @@ val PureBlackMiniPlayerKey = booleanPreferencesKey("pureBlackMiniPlayer")
 val Enable26RecapKey = booleanPreferencesKey("enable26Recap")
 /** Opens the monthly recap even before the 3rd or with fewer than 10 songs played (Experimental). */
 val ForceMonthlyRecapKey = booleanPreferencesKey("forceMonthlyRecap")
+/** set once the recap's gesture guide has been closed, so it only shows the first time */
+val RecapHintSeenKey = booleanPreferencesKey("newRecapHintSeen")
 /** Shows Crossmix's live status and a "Test on this song" button (Experimental). */
 val CrossmixTestToolsKey = booleanPreferencesKey("crossmixTestTools")
 val MiniPlayerOutlineKey = booleanPreferencesKey("miniPlayerOutline")
@@ -114,6 +116,7 @@ val EnableNetEaseKey = booleanPreferencesKey("enableNetEase")
 val EnableQQMusicKey = booleanPreferencesKey("enableQQMusic")
 val EnableDeezerKey = booleanPreferencesKey("enableDeezer")
 val EnableLrcRedKey = booleanPreferencesKey("enableLrcRed")
+val EnableUnisonKey = booleanPreferencesKey("enableUnison")
 val HideExplicitKey = booleanPreferencesKey("hideExplicit")
 val HideVideoSongsKey = booleanPreferencesKey("hideVideoSongs")
 // no switch for it in settings, so every reader defaults it to on and shorts stay out
@@ -151,6 +154,8 @@ val YtSyncSourcesTaggedKey = booleanPreferencesKey("ytSyncSourcesTagged")
 val YtExcludeImportsKey = booleanPreferencesKey("ytExcludeImports")
 /** Set by an undo: YouTube pulls wait until the user runs Sync now, so the undo isn't written back. */
 val YtSyncHoldKey = booleanPreferencesKey("ytSyncHold")
+/** Whether the signed-in YouTube account has YouTube Music Premium (unlocks 256 kbps AAC/Opus streams). */
+val YtAccountIsPremiumKey = booleanPreferencesKey("ytAccountIsPremium")
 
 /** The profile ID card's "USR#" number and join date (epoch day), fixed when onboarding finishes. */
 val ProfileCardNumberKey = stringPreferencesKey("profileCardNumber")
@@ -209,6 +214,8 @@ val HiFiResamplerKey = booleanPreferencesKey("hiFiResampler")
 val AudioPassModeKey = stringPreferencesKey("audioPassMode")
 // lets the direct usb driver play a dac that has no volume of its own, at full scale
 val AudioPassFixedVolumeKey = booleanPreferencesKey("audioPassFixedVolume")
+// the direct usb driver's way to the dac: MOCHY (its own usbdevfs calls) or LIBUSB
+val UsbDriverKey = stringPreferencesKey("usbDriver")
 // what "turn these off" on dac's stuff switched off, as json, until "turn these back on" puts it back
 val AudioPassRestoreKey = stringPreferencesKey("audioPassRestore")
 
@@ -249,6 +256,8 @@ val DisableLoadMoreWhenRepeatAllKey = booleanPreferencesKey("disableLoadMoreWhen
 val InfiniteQueueKey = booleanPreferencesKey("infiniteQueue")
 
 val SetupCompletedKey = booleanPreferencesKey("setupCompleted")
+/** the terms of use version agreed to on the first page after the welcome */
+val AppTermsAcceptedKey = intPreferencesKey("appTermsAccepted")
 val UsernameKey = stringPreferencesKey("username")
 val ProfilePicUriKey = stringPreferencesKey("profilePicUri")
 val AutoDownloadOnLikeKey = booleanPreferencesKey("autoDownloadOnLike")
@@ -389,6 +398,10 @@ val LibreFmSessionKey = stringPreferencesKey("librefmSession")
 val LibreFmUsernameKey = stringPreferencesKey("librefmUsername")
 val EnableLibreFmScrobblingKey = booleanPreferencesKey("librefmScrobblingEnable")
 
+val ListenBrainzTokenKey = stringPreferencesKey("listenbrainzToken")
+val ListenBrainzUsernameKey = stringPreferencesKey("listenbrainzUsername")
+val EnableListenBrainzScrobblingKey = booleanPreferencesKey("listenbrainzScrobblingEnable")
+
 /** Now Playing and loves go to every signed-in scrobbling service, not only Last.fm. */
 val LastFMUseNowPlaying = booleanPreferencesKey("lastfmUseNowPlaying")
 val LastFMUseSendLikes = booleanPreferencesKey("lastfmUseSendLikes")
@@ -396,6 +409,11 @@ val LastFMUseSendLikes = booleanPreferencesKey("lastfmUseSendLikes")
 val ScrobbleDelayPercentKey = floatPreferencesKey("scrobbleDelayPercent")
 val ScrobbleMinSongDurationKey = intPreferencesKey("scrobbleMinSongDuration")
 val ScrobbleDelaySecondsKey = intPreferencesKey("scrobbleDelaySeconds")
+
+// cloud backup: only the schedule lives here, the account itself sits in no_backup so it never travels in a zip
+val CloudBackupAutoKey = booleanPreferencesKey("cloudBackupAuto")
+val CloudBackupEveryMinutesKey = intPreferencesKey("cloudBackupEveryMinutes")
+val CloudBackupKeepKey = intPreferencesKey("cloudBackupKeep")
 
 val ChipSortTypeKey = stringPreferencesKey("chipSortType")
 val SongSortTypeKey = stringPreferencesKey("songSortType")
@@ -432,7 +450,7 @@ val LastArtistSyncKey = longPreferencesKey("last_artist_sync")
 val LastPlaylistSyncKey = longPreferencesKey("last_playlist_sync")
 val LastFullSyncKey = longPreferencesKey("last_full_sync")
 
-const val SYNC_COOLDOWN = 30 * 60L
+const val SYNC_COOLDOWN = 5 * 60L
 
 val ArtistViewTypeKey = stringPreferencesKey("artistViewType")
 val AlbumViewTypeKey = stringPreferencesKey("albumViewType")
@@ -442,6 +460,8 @@ val PlaylistEditLockKey = booleanPreferencesKey("playlistEditLock")
 val QuickPicksKey = stringPreferencesKey("discover")
 val PreferredLyricsProviderKey = stringPreferencesKey("lyricsProvider")
 val LyricsProviderOrderKey = stringPreferencesKey("lyricsProviderOrder")
+// on: the provider order above decides, off: the lyrics with the most features win and the order only breaks ties
+val LyricsOrderOverrideKey = booleanPreferencesKey("lyricsOrderOverride")
 val QueueEditLockKey = booleanPreferencesKey("queueEditLock")
 val ShowWrappedCardKey = booleanPreferencesKey("show_wrapped_card")
 val WrappedSeenKey = booleanPreferencesKey("wrapped_seen")
@@ -449,6 +469,8 @@ val RandomizeHomeOrderKey = booleanPreferencesKey("randomizeHomeOrder")
 val AlbumCanvasEnabledKey = booleanPreferencesKey("albumCanvasEnabled")
 
 val UpdatePromptSnoozedAtKey = longPreferencesKey("update_prompt_snoozed_at")
+// when "remind me in 1 week" was ticked on the new mochy's migration sheet
+val NewMochyPromptSnoozedAtKey = longPreferencesKey("new_mochy_prompt_snoozed_at")
 
 val ShowStreamSourceToastKey = booleanPreferencesKey("show_stream_source_toast")
 /** A song a source module or Monochrome can't play falls back to YouTube, and one nothing can play is skipped. */
@@ -691,8 +713,6 @@ enum class PlayerCoverStyle {
 enum class PlayerStyle(val displayName: String, val selectorName: String) {
     // the flagship as it is now: frosted cover fade, moving cover colours, the new buttons and bottom bar
     FLAGSHIP("Flagship", "Flagship"),
-    // the flagship before its layout refresh, kept as a variant under it in the selector
-    CLASSIC("Classic", "Classic"),
     /** the flagship with a record player for its cover, whose arm is the seek bar */
     TURNTABLE("Turntable", "Turntable"),
     // the song's youtube video across the whole screen, turned sideways, with its lyrics in a pane
@@ -709,16 +729,16 @@ enum class PlayerStyle(val displayName: String, val selectorName: String) {
     // a look module's own player, drawn from its layout; kept last so the others keep their places, and only offered while such a module is on
     MODULE("Module", "Module");
 
-    val editable: Boolean get() = this == FLAGSHIP || this == CLASSIC || this == TURNTABLE || this == POSTER || this == IPOD || isBedside
+    val editable: Boolean get() = this == FLAGSHIP || this == TURNTABLE || this == POSTER || this == IPOD || isBedside
 
     // the two nightstand styles share their sheet, their night look and their lock screen rules
     val isBedside: Boolean get() = this == BEDSIDE || this == BEDSIDE_TILES
 
     /** drawn by the flagship's own player (cover, controls, card), not a design of its own */
-    val flagshipFamily: Boolean get() = this == FLAGSHIP || this == CLASSIC || this == TURNTABLE
+    val flagshipFamily: Boolean get() = this == FLAGSHIP || this == TURNTABLE
 
-    // the two flagships the full editor works on: cover, middle part, controls and bottom bar
-    val hasFullEditor: Boolean get() = this == FLAGSHIP || this == CLASSIC
+    // the flagship the full editor works on: cover, middle part, controls and bottom bar
+    val hasFullEditor: Boolean get() = this == FLAGSHIP
 
     // the styles whose menu has a rotate button, each with a landscape layout of its own to turn into
     val turnable: Boolean get() = this == TURNTABLE || this == POSTER || this == TIMELINE || this == LYRICS || this == MODULE || isBedside
@@ -734,21 +754,21 @@ enum class PlayerStyle(val displayName: String, val selectorName: String) {
         fun fromStored(name: String?): PlayerStyle? = when (name) {
             "SIMPLE", "SIMPLE_COMPACT" -> TIMELINE
             "LYRICS_ABSTRACT" -> LYRICS
-            // everyone on the old flagship moves to the new one once; picking classic later sticks
-            "DEFAULT" -> FLAGSHIP
+            // everyone on the old default or removed classic moves to flagship
+            "DEFAULT", "CLASSIC" -> FLAGSHIP
             else -> null
         }
 
         // the selector's columns, each look with its variants stacked under it, a swipe down away
         val selectorColumns: List<List<PlayerStyle>> = listOf(
-            listOf(FLAGSHIP, CLASSIC),
+            listOf(FLAGSHIP),
             listOf(TURNTABLE),
             listOf(VIDEO),
             listOf(IPOD),
             // the tiles first, the single big clock a swipe down under them
             listOf(BEDSIDE_TILES, BEDSIDE),
             listOf(POSTER),
-            // the lyrics stage sits under the timeline, the way the classic sits under the flagship
+            // the lyrics stage sits under the timeline
             listOf(TIMELINE, LYRICS),
         )
     }
@@ -890,6 +910,9 @@ val DiscRealisticModeKey = booleanPreferencesKey("discRealisticMode")
 
 val DiscNameKey = stringPreferencesKey("discName")
 
+/** how far the squared and edge to edge covers fill their box: 1 crops to fill it, 0 shows the whole picture */
+val PlayerCoverZoomKey = floatPreferencesKey("playerCoverZoom")
+
 enum class PlayerTextContent {
     MUSIC_NAME,
     ALBUM_NAME,
@@ -910,6 +933,10 @@ val ShowLyricsKey = booleanPreferencesKey("showLyrics")
 val SwipeLyricsKey = booleanPreferencesKey("swipeLyrics")
 // the line being sung shown as the title and cover on android auto's player while a car is connected, on unless turned off
 val CarLyricsKey = booleanPreferencesKey("carLyrics")
+// the line being sung as the song title in the media notification and on the lock screen; off by default since other apps reading what's playing see it too
+val NotificationLyricsKey = booleanPreferencesKey("notificationLyrics")
+// the line being sung as an android 16 live update, which hyperos 4 puts on its island; off by default
+val IslandLyricsKey = booleanPreferencesKey("islandLyrics")
 // the line being sung floating over other apps in a little pill, off until turned on and allowed to draw over them
 val FloatingLyricsKey = booleanPreferencesKey("floatingLyrics")
 // where the floating lyrics pill was left on screen, in px from the top left; missing until it's first moved
@@ -923,6 +950,8 @@ val LyricsClickKey = booleanPreferencesKey("lyricsClick")
 val LyricsWaveAnimationKey = booleanPreferencesKey("lyricsWaveAnimation")
 
 val LyricsHighBloomKey = booleanPreferencesKey("lyricsHighBloom")
+// resting lyric lines soft-lit onto the cover background instead of plain grey, on until turned off
+val LyricsSoftLightKey = booleanPreferencesKey("lyricsSoftLight")
 val LyricsScrollKey = booleanPreferencesKey("lyricsScrollKey")
 val LyricsRomanizeJapaneseKey = booleanPreferencesKey("lyricsRomanizeJapanese")
 val LyricsRomanizeKoreanKey = booleanPreferencesKey("lyricsRomanizeKorean")
@@ -1011,6 +1040,10 @@ val SwipeThumbnailKey = booleanPreferencesKey("swipeThumbnail")
 val RotatingThumbnailKey = booleanPreferencesKey("rotatingThumbnail")
 val CanvasThumbnailAnimationKey = booleanPreferencesKey("canvasThumbnailAnimation")
 val CanvasWifiOnlyKey = booleanPreferencesKey("canvasWifiOnly")
+// animated covers play the sharpest version there is (apple's go up to 4k); off, or with data saver on, they play a lighter one
+val CanvasBestQualityKey = booleanPreferencesKey("canvasBestQuality")
+// keeps which animated cover each song has and its video on the phone, so covers seen before start at once and skip the lookups; on by default
+val KeepCanvasesKey = booleanPreferencesKey("keepCanvases")
 // which canvas sources get asked first; spotify only joins once it's turned on and signed in on its own page
 val CanvasOrderKey = stringPreferencesKey("canvasOrder")
 val SpotifyCanvasKey = booleanPreferencesKey("spotifyCanvas")
@@ -1390,3 +1423,16 @@ val DonateOpenPromptAtKey = longPreferencesKey("donateOpenPromptAt")
 // one-off lyrics cache clears (App.kt). raise LyricsCacheWipeGeneration to clear it again in a later release
 val LyricsCacheWipeKey = intPreferencesKey("lyricsCacheWipe")
 const val LyricsCacheWipeGeneration = 1
+val DiscordCanvasFpsKey = intPreferencesKey("discordPresenceCanvasFps")
+val DiscordCanvasSizeKey = intPreferencesKey("discordPresenceCanvasSize")
+
+// which version of the module store's terms was agreed to; 0 means never, and a newer version asks again
+val ModuleStoreTermsKey = intPreferencesKey("moduleStoreTerms")
+
+// experimental: the module store answers as it would a fork, to see that page without building one
+val SimulateForkKey = booleanPreferencesKey("simulateFork")
+
+val AppFontModeKey = stringPreferencesKey("appFontMode")
+val CustomFontIdKey = stringPreferencesKey("customFontId")
+val CustomFontNameKey = stringPreferencesKey("customFontName")
+val FontCustomizerConfigKey = stringPreferencesKey("fontCustomizerConfig")

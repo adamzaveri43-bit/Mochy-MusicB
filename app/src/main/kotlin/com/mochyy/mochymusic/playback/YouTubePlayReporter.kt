@@ -50,14 +50,17 @@ class YouTubePlayReporter(
 
     fun onSongStart(metadata: MediaMetadata?, durationMs: Long) {
         onSongStop()
-        // local files have nothing on youtube to count against
-        if (!isEnabled || metadata == null || metadata.localUri != null) return
+        // local files have nothing on youtube to count against, and reporting requires a signed-in account
+        if (!isEnabled || metadata == null || metadata.localUri != null || YouTube.cookie.isNullOrBlank()) return
         val lengthMs = if (durationMs > 0) durationMs else metadata.duration * 1000L
-        listen = Listen(lengthMs, trackingFor(metadata.id))
+        listen = Listen(metadata.id, lengthMs, trackingFor(metadata.id))
         resume()
     }
 
     fun onPlayingChanged(isPlaying: Boolean, metadata: MediaMetadata?, durationMs: Long) {
+        if (listen != null && metadata?.id != null && metadata.id != listen?.videoId) {
+            onSongStop()
+        }
         when {
             !isPlaying -> pause()
             listen == null -> onSongStart(metadata, durationMs)
@@ -127,6 +130,7 @@ class YouTubePlayReporter(
     private fun report(listen: Listen, final: Boolean) {
         val sendsPlay = !listen.counted
         listen.counted = true
+        if (sendsPlay) sentPlays[listen.videoId] = System.currentTimeMillis()
         listen.reportedAtHeardMs = listen.heardMs
         val watchtime = listen.unsent.takeIf { it.isNotEmpty() }?.let { watchtimeParams(listen, it, final) }
         listen.unsent.clear()
@@ -177,6 +181,11 @@ class YouTubePlayReporter(
     companion object {
         const val DEFAULT_COUNT_AFTER_MS = 30_000L
 
+        // songs this phone told youtube about, and when, so the history pull doesn't copy them back at full length
+        private val sentPlays = ConcurrentHashMap<String, Long>()
+
+        fun sentPlayAt(videoId: String): Long? = sentPlays[videoId]
+
         // about how often youtube's own player sends watch time once a song has counted
         private const val WATCHTIME_EVERY_MS = 40_000L
 
@@ -189,7 +198,7 @@ class YouTubePlayReporter(
 }
 
 // one listen of one song, from when it starts playing until it ends, gets skipped or the app stops
-private class Listen(val lengthMs: Long, val tracking: Deferred<PlaybackTracking?>) {
+private class Listen(val videoId: String, val lengthMs: Long, val tracking: Deferred<PlaybackTracking?>) {
     val cpn = YouTube.newPlaybackNonce()
     val startedAt = SystemClock.elapsedRealtime()
 

@@ -48,6 +48,7 @@ import com.mochyy.mochymusic.di.DownloadCache
 import com.mochyy.mochymusic.ui.utils.resize
 import com.mochyy.mochymusic.utils.YTPlayerUtils
 import com.mochyy.mochymusic.utils.enumPreference
+import com.mochyy.mochymusic.utils.youtubeIdOrNull
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -124,23 +125,27 @@ constructor(
     // stream was two files glued together: the song played for a few seconds, then went silent.
     private val dataSourceFactory =
         ResolvingDataSource.Factory(
-            OkHttpDataSource.Factory(
-                OkHttpClient.Builder()
-                    .dns(object : Dns {
-                        override fun lookup(hostname: String): List<InetAddress> {
-                            val addresses = Dns.SYSTEM.lookup(hostname)
-                            return when (this@DownloadUtil.ipVersion) {
-                                IpVersion.IPV4 -> addresses.filter { it is Inet4Address }.ifEmpty { addresses }
-                                IpVersion.IPV6 -> addresses.filter { it is Inet6Address }.ifEmpty { addresses }
-                                IpVersion.AUTO -> addresses
+            com.mochyy.mochymusic.link.LanHttpDataSource.Factory(
+                OkHttpDataSource.Factory(
+                    com.mochyy.mochymusic.utils.AppProxy.sharedClient.newBuilder()
+                        .dns(object : Dns {
+                            override fun lookup(hostname: String): List<InetAddress> {
+                                val addresses = Dns.SYSTEM.lookup(hostname)
+                                return when (this@DownloadUtil.ipVersion) {
+                                    IpVersion.IPV4 -> addresses.filter { it is Inet4Address }.ifEmpty { addresses }
+                                    IpVersion.IPV6 -> addresses.filter { it is Inet6Address }.ifEmpty { addresses }
+                                    IpVersion.AUTO -> addresses
+                                }
                             }
-                        }
-                    })
-                    .followAppProxy()
-                    .build(),
+                        })
+                        .build(),
+                ),
             ),
         ) { dataSpec ->
             val mediaId = dataSpec.key ?: error("No media id")
+
+            // an imported file has no online copy: looking it up by name downloaded some other recording under its id
+            if (mediaId.startsWith("LOCAL_")) throw java.io.IOException("$mediaId is a file on this phone, there's nothing to download")
 
             // a tv copying a song its linked phone already has takes the phone's file, the very same song and much quicker
             com.mochyy.mochymusic.link.PhoneFiles.streamUrl(mediaId)?.let { return@Factory dataSpec.withUri(it.toUri()) }
@@ -295,11 +300,25 @@ constructor(
 
     init {
         val result = mutableMapOf<String, Download>()
-        val cursor = downloadManager.downloadIndex.getDownloads()
-        while (cursor.moveToNext()) {
-            result[cursor.download.request.id] = cursor.download
+        // close the sqlite cursor once the initial download map is loaded
+        downloadManager.downloadIndex.getDownloads().use { cursor ->
+            while (cursor.moveToNext()) {
+                result[cursor.download.request.id] = cursor.download
+            }
         }
         downloads.value = result
+
+        // drop expired stream urls and stale retry state when the ui hides and nothing is downloading
+        com.mochyy.mochymusic.utils.AppMemory.register { level ->
+            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && downloads.value.values.none { it.isUnderWay }) {
+                val now = System.currentTimeMillis()
+                songUrlCache.entries.removeIf { it.value.second <= now }
+                songStreamHeaders.keys.retainAll(songUrlCache.keys)
+                failedProviders.clear()
+                moduleDownloads.clear()
+                downloadItags.clear()
+            }
+        }
 
         scope.launch { followBatches() }
         scope.launch { followAutoDownloads(context) }
@@ -343,6 +362,7 @@ constructor(
             artists = song.artists.map { it.name },
             album = song.song.albumName ?: song.album?.title,
             durationMs = song.song.duration.takeIf { it > 0 }?.times(1000L),
+            videoId = youtubeIdOrNull(mediaId),
         )
         val route = runBlocking(Dispatchers.IO) { sourceModules.downloadRoute(track, failedProviders[mediaId].orEmpty()) }
         val (module, stream) = route as? SourceModules.Route.Module ?: return null

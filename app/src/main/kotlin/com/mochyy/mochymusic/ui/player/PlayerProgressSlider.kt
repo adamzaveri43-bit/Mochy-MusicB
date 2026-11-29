@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -95,6 +96,8 @@ fun PlayerProgressSlider(
     /** On the bar and the end time themselves: the editor lifts them off to edit them. */
     seekBarModifier: Modifier = Modifier,
     endTimeModifier: Modifier = Modifier,
+    /** Horizontal inset for the track and timestamps; defaults to portrait's [PlayerHorizontalPadding]. */
+    horizontalPadding: androidx.compose.ui.unit.Dp = PlayerHorizontalPadding,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val endTimestamp by com.mochyy.mochymusic.utils.rememberEnumPreference(
@@ -136,7 +139,8 @@ fun PlayerProgressSlider(
     }
     sliderState.onValueChangeFinished = {
         sliderPosition?.let { target ->
-            playerConnection.player.seekTo(target)
+            // through the connection, so a fade still holding the volume down lets go, like a seek from the lock screen or the car
+            playerConnection.seekTo(target)
             pendingSeek = target
         }
         sliderPosition = null
@@ -188,7 +192,7 @@ fun PlayerProgressSlider(
     }
 
     // the fill glides to wherever it's sent (a tap, a seek, a new song) and moves with the music every frame
-    val clock = remember(playerConnection) { PlaybackClock({ playerConnection.player }) }
+    val clock = remember(playerConnection) { PlaybackClock(playerConnection) }
     val fill = remember { SeekFill() }
     LaunchedEffect(active, fill, clock) {
         if (!active) return@LaunchedEffect
@@ -243,7 +247,7 @@ fun PlayerProgressSlider(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(28.dp)
-                .padding(horizontal = PlayerHorizontalPadding)
+                .padding(horizontal = horizontalPadding)
                 .onSizeChanged { fill.widthPx = it.width.toFloat() }
                 .then(onSeekBarPlaced?.let { Modifier.onGloballyPositioned(it) } ?: Modifier)
                 // outside the failure overlay's offscreen layer, which cut the stretched ends off at the bar's own edges
@@ -258,7 +262,7 @@ fun PlayerProgressSlider(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = PlayerHorizontalPadding + 4.dp)
+            .padding(horizontal = horizontalPadding + 4.dp)
     ) {
         val timeStyle = MaterialTheme.typography.labelMedium
         val restColor = Color.White.copy(alpha = TimeRestAlpha)
@@ -290,6 +294,38 @@ fun PlayerProgressSlider(
                 .then(endTimeModifier)
                 .timeLift(expand, pivotX = 1f) { maxOf(stretch.floatValue, 0f) },
         )
+    }
+}
+
+// the bar at rest with the user's own bar style, for setup's tutorial, where nothing is playing to read a position from
+@Composable
+internal fun SeekBarStill(fraction: Float, elapsed: String, remaining: String, modifier: Modifier = Modifier) {
+    val seekBarStyle by com.mochyy.mochymusic.utils.rememberEnumPreference(
+        com.mochyy.mochymusic.constants.SeekBarStyleKey,
+        com.mochyy.mochymusic.ui.component.SeekBarStyle.DEFAULT,
+    )
+    Column(modifier = modifier.fillMaxWidth()) {
+        com.mochyy.mochymusic.ui.component.SeekBarTrack(
+            style = seekBarStyle,
+            fraction = fraction,
+            activeColor = Color.White,
+            inactiveColor = Color.White.copy(alpha = 0.24f),
+            animateWave = false,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .padding(horizontal = PlayerHorizontalPadding),
+        )
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = PlayerHorizontalPadding + 4.dp),
+        ) {
+            val timeColor = Color.White.copy(alpha = TimeRestAlpha)
+            Text(elapsed, style = MaterialTheme.typography.labelMedium, color = timeColor)
+            Text(remaining, style = MaterialTheme.typography.labelMedium, color = timeColor)
+        }
     }
 }
 

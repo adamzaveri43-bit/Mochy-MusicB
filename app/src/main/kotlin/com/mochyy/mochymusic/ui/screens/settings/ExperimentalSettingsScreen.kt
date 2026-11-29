@@ -14,7 +14,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -39,6 +42,7 @@ import com.mochyy.mochymusic.ui.component.SettingsItem
 import com.mochyy.mochymusic.utils.dataStore
 import com.mochyy.mochymusic.utils.rememberEnumPreference
 import com.mochyy.mochymusic.utils.rememberPreference
+import com.mochyy.mochymusic.constants.SimulateForkKey
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,6 +71,7 @@ fun ExperimentalSettingsScreen(navController: NavController) {
     val crossmixTools = crossmixTestItems(isVisible = crossmixTestTools)
     val (sourceBanner, onSourceBannerChange) = rememberPreference(ShowStreamSourceToastKey, defaultValue = false)
     val (forcePlayback, onForcePlaybackChange) = rememberPreference(ForcePlaybackKey, defaultValue = false)
+    val (simulateFork, onSimulateForkChange) = rememberPreference(SimulateForkKey, defaultValue = false)
     val (streamBackend, onStreamBackendChange) = rememberEnumPreference(
         com.mochyy.mochymusic.constants.StreamBackendKey,
         defaultValue = com.mochyy.mochymusic.constants.StreamBackend.INNERTUBEX,
@@ -81,6 +86,7 @@ fun ExperimentalSettingsScreen(navController: NavController) {
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    var showRewarp by remember { mutableStateOf(false) }
 
     SubSettingsScaffold(
         title = stringResource(R.string.experimental_settings_title),
@@ -188,6 +194,19 @@ fun ExperimentalSettingsScreen(navController: NavController) {
                     )
                     add(
                         SettingsItem(
+                            title = { Text(stringResource(R.string.experimental_simulate_fork_title)) },
+                            highlightKey = "Pretend to be a fork",
+                            descriptionText = stringResource(R.string.experimental_simulate_fork_desc),
+                            icon = painterResource(R.drawable.lock),
+                            iconShape = androidx.compose.foundation.shape.CircleShape,
+                            onClick = { onSimulateForkChange(!simulateFork) },
+                            trailingContent = {
+                                AppSwitch(checked = simulateFork, onCheckedChange = onSimulateForkChange)
+                            }
+                        )
+                    )
+                    add(
+                        SettingsItem(
                             title = { Text(stringResource(R.string.experimental_force_yt_blur_title)) },
                             highlightKey = "Force 1500 px YouTube blur",
                             descriptionText = stringResource(R.string.experimental_force_yt_blur_desc),
@@ -217,6 +236,17 @@ fun ExperimentalSettingsScreen(navController: NavController) {
                                     onCheckedChange = onForceRecapChange,
                                 )
                             }
+                        )
+                    )
+                    add(
+                        SettingsItem(
+                            title = { Text(stringResource(R.string.experimental_rewarp_title)) },
+                            highlightKey = "Rewarp",
+                            descriptionText = stringResource(R.string.experimental_rewarp_desc),
+                            detail = stringResource(R.string.experimental_rewarp_detail),
+                            icon = painterResource(R.drawable.ic_mochy_mark),
+                            iconShape = androidx.compose.foundation.shape.CircleShape,
+                            onClick = { showRewarp = true },
                         )
                     )
                     add(
@@ -342,5 +372,9 @@ fun ExperimentalSettingsScreen(navController: NavController) {
                     )
                 }
             )
+    }
+
+    if (showRewarp) {
+        com.mochyy.mochymusic.ui.screens.recap.RewarpStoryHost(onClosed = { showRewarp = false }, anytime = true)
     }
 }

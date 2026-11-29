@@ -394,11 +394,16 @@
     <string name="scrobble_signed_in">Signed in to %1$s as %2$s. Songs you play are scrobbled from now on.</string>
     <string name="scrobble_signed_out">%1$s signed Mochy out. Sign in again in Settings → Integrations to keep scrobbling.</string>
     <string name="scrobble_sign_in_body">Use your %1$s username and password. Mochy only keeps the sign-in key %1$s sends back, never your password.</string>
+    <string name="scrobble_token_sign_in_body">Paste your %1$s user token. You can copy it from your %1$s settings page.</string>
     <string name="scrobble_username_hint">Your %1$s username</string>
     <string name="scrobble_password_hint">Your %1$s password</string>
+    <string name="scrobble_user_token">User token</string>
+    <string name="scrobble_user_token_hint">Paste your %1$s user token</string>
+    <string name="scrobble_get_token">Get your user token on %1$s</string>
     <string name="scrobble_sign_in_button">Sign in</string>
     <string name="scrobble_signing_in">Signing in…</string>
     <string name="scrobble_sign_in_wrong">That username or password didn\'t work. Check them and try again.</string>
+    <string name="scrobble_token_wrong">That user token didn\'t work. Copy it from your %1$s settings and try again.</string>
     <string name="scrobble_sign_in_busy">%1$s couldn\'t sign you in right now. Try again in a moment.</string>
     <string name="scrobble_sign_in_offline">Couldn\'t reach %1$s. Check your connection and try again.</string>
     <string name="scrobble_sign_up">No account yet? Make one on %1$s</string>
@@ -857,6 +862,13 @@
     <string name="speed_dial">Jump Back In</string>
     <string name="pin_to_speed_dial">Pin to library</string>
     <string name="unpin_from_speed_dial">Unpin from library</string>
+    <string name="speed_dial_label">Speed Dial</string>
+    <string name="speed_dial_summon_title">Summon\nspeed dial</string>
+    <string name="speed_dial_summon">Summon</string>
+    <string name="speed_dial_owner">%1$s’s</string>
+    <string name="speed_dial_owner_you">Your</string>
+    <string name="speed_dial_random">Random</string>
+    <string name="speed_dial_picking">Picking…</string>
     <string name="randomize_home_order">Randomize Home Screen Order</string>
     <string name="randomize_home_order_desc">Randomly reorder home screen sections with weighted priorities</string>
 
@@ -1036,6 +1048,16 @@
     <string name="video_quality_not_loaded">Sizes show up once the video loads</string>
     <string name="video_quality_4k">4K</string>
     <string name="video_quality_sharp_desc">If the video and your phone can, uses way more data</string>
+    <string name="canvas_quality">Animated cover quality</string>
+    <string name="canvas_quality_now">%1$s · %2$s</string>
+    <string name="canvas_quality_best">Best</string>
+    <string name="canvas_quality_best_desc">The sharpest version, up to 4K if your phone can play it. Uses more data</string>
+    <string name="canvas_quality_light">Lighter</string>
+    <string name="canvas_quality_light_desc">A smaller version that starts faster and saves data</string>
+    <string name="canvas_best_quality">Sharpest animated covers</string>
+    <string name="canvas_best_quality_desc">Plays the best version there is, up to 4K. Data saver turns it off</string>
+    <string name="canvas_keep">Keep animated covers</string>
+    <string name="canvas_keep_desc">Covers you\'ve seen start straight away and don\'t download again. Uses up to 300 MB</string>
     <string name="video_mode_song_info">Song info</string>
     <string name="recap_tap_hint">tap here for your recap!!</string>
     <string name="experimental_unlock_landscape">Unlock landscape</string>
@@ -1074,7 +1096,7 @@
     <string name="song_share_type_title">Type</string>
     <string name="song_share_type_subtitle">Select background type</string>
     <string name="song_share_type_video">Video</string>
-    <string name="song_share_type_video_hint">Your own, the music video or the moving cover</string>
+    <string name="song_share_type_video_hint">Flowing cover, YouTube video, your own, or moving cover</string>
     <string name="song_share_type_still">Static</string>
     <string name="song_share_type_still_hint">A picture, the music\'s colours or a plain colour</string>
     <string name="song_share_type_link">Copy link</string>
@@ -1090,6 +1112,23 @@
     <string name="song_share_card_opacity">Opacity</string>
     <string name="song_share_card_blur">Blur</string>
     <string name="song_share_card_blur_note">Blur goes away when you share straight to Instagram or Facebook, where the card turns into a sticker</string>
+    <string name="song_share_card_only">Card only</string>
+    <string name="song_share_card_only_hint">Remove the background and share just the card</string>
+    <string name="song_share_editor_hint_card_only">Tap the card to style its look or background</string>
+    <string name="song_share_card_bg">Card background</string>
+    <string name="song_share_card_bg_colour">Colour</string>
+    <string name="song_share_card_bg_blurred">Blurred cover</string>
+    <string name="song_share_card_bg_liquid">Flowing cover</string>
+    <string name="song_share_card_bg_moving">Moving cover</string>
+    <string name="song_share_card_bg_music_video">Music video</string>
+    <string name="song_share_card_bg_youtube">YouTube</string>
+    <string name="song_share_card_bg_own_video">Your video</string>
+    <string name="song_share_bg_liquid_cover">Flowing cover</string>
+    <string name="song_share_bg_liquid_cover_hint">The cover swirling and warping softly in motion</string>
+    <string name="song_share_bg_youtube_video">Find YouTube video</string>
+    <string name="song_share_bg_youtube_video_hint">Tap the circle to search YouTube for a video</string>
+    <string name="song_share_bg_youtube_picker_subtitle">Search YouTube for a background video</string>
+    <string name="song_share_bg_youtube_failed">Couldn\'t load that video. Try another one.</string>
     <string name="song_share_bg_own_video">Add your own video</string>
     <string name="song_share_bg_own_video_hint">Tap the circle to pick a video from your phone</string>
     <string name="song_share_bg_music_video">The music video</string>
@@ -1164,6 +1203,21 @@
     <plurals name="yt_sync_undo_failed">
         <item quantity="one">Undone, but 1 like couldn\'t come off YouTube. Try again later.</item>
         <item quantity="other">Undone, but %1$d likes couldn\'t come off YouTube. Try again later.</item>
+    </plurals>
+    <string name="yt_sync_lost_likes_title">Bring back lost likes</string>
+    <string name="yt_sync_lost_likes_desc">Puts back liked songs a sync took off by mistake</string>
+    <plurals name="yt_sync_lost_likes_dialog_title">
+        <item quantity="one">Bring back 1 like?</item>
+        <item quantity="other">Bring back %1$d likes?</item>
+    </plurals>
+    <string name="yt_sync_lost_likes_dialog_body">These are songs a sync unliked, songs your imports liked, and likes from before the last sync. A song you unliked yourself comes back too, so you may need to unlike a few again. Nothing changes on YouTube.</string>
+    <string name="yt_sync_lost_likes_none_title">No lost likes</string>
+    <string name="yt_sync_lost_likes_none_body">Every like the app has a record of is already in Liked songs. Likes that are still on YouTube come back on the next sync.</string>
+    <string name="yt_sync_lost_likes_confirm">Bring back</string>
+    <string name="yt_sync_lost_likes_running">Bringing back your likes…</string>
+    <plurals name="yt_sync_lost_likes_done">
+        <item quantity="one">1 like is back in Liked songs.</item>
+        <item quantity="other">%1$d likes are back in Liked songs.</item>
     </plurals>
     <string name="module_youtube_name">YouTube Music</string>
     <string name="module_youtube_desc">Sync likes, library, playlists and history</string>

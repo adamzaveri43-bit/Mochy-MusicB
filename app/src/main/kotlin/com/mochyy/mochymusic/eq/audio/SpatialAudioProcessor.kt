@@ -46,10 +46,13 @@ class SpatialAudioProcessor(private val service: AudioFxService) : AudioProcesso
 
     private var buffer: ByteBuffer = EMPTY_BUFFER
     private var outputBuffer: ByteBuffer = EMPTY_BUFFER
+    private var inPcm = ShortArray(0)
+    private var outPcm = ShortArray(0)
     private var inputEnded = false
 
     private var amount = 0f
     private var monoAmount = 0f
+    private var frame = FloatArray(0)
     private var crossfeed: Crossfeed? = null
     private var head: HeadRenderer? = null
     private var headAngle = Float.NaN
@@ -80,6 +83,14 @@ class SpatialAudioProcessor(private val service: AudioFxService) : AudioProcesso
 
     override fun isActive(): Boolean = pendingFormat != AudioProcessor.AudioFormat.NOT_SET
 
+    // skips copying through spatial audio when stereo crossfeed, speakers, and mono fold-down are all off
+    fun canBypass(): Boolean {
+        if (surround || inChannels == 0) return false
+        val params = service.spatial
+        val target = if (params.enabled && !service.stage.enabled) params.amount.coerceIn(0f, 1f) else 0f
+        return target == 0f && amount == 0f && !params.mono && monoAmount == 0f
+    }
+
     override fun queueInput(inputBuffer: ByteBuffer) {
         val bytes = inputBuffer.remaining()
         if (bytes == 0) return
@@ -93,19 +104,39 @@ class SpatialAudioProcessor(private val service: AudioFxService) : AudioProcesso
 
         if (surround) {
             val renderer = head ?: HeadRenderer(sampleRate, surroundAzimuths(inChannels)).also { head = it }
+            val gain = surroundGain(inChannels)
+            val mono = params.mono
+            val inCount = frames * inChannels
+            val outCount = frames * 2
+            if (inPcm.size < inCount) inPcm = ShortArray(inCount)
+            if (outPcm.size < outCount) outPcm = ShortArray(outCount)
+            inputBuffer.order(ByteOrder.nativeOrder())
+            inputBuffer.asShortBuffer().get(inPcm, 0, inCount)
+            inputBuffer.position(inputBuffer.position() + inCount * 2)
             val out = replaceOutputBuffer(frames * 4)
-            val frame = FloatArray(inChannels)
+            var inIdx = 0
+            var outIdx = 0
             for (f in 0 until frames) {
-                for (c in 0 until inChannels) frame[c] = inputBuffer.getShort() * scale
+                for (c in 0 until inChannels) frame[c] = inPcm[inIdx++] * scale
                 renderer.render(frame)
-                out.putShort(toPcm(renderer.left * SurroundGain))
-                out.putShort(toPcm(renderer.right * SurroundGain))
+                var l = renderer.left * gain
+                var r = renderer.right * gain
+                if (mono) {
+                    val m = (l + r) * 0.5f
+                    l = m
+                    r = m
+                }
+                outPcm[outIdx++] = toPcm(l)
+                outPcm[outIdx++] = toPcm(r)
             }
+            out.asShortBuffer().put(outPcm, 0, outCount)
+            out.position(outCount * 2)
             out.flip()
             return
         }
 
-        val target = if (params.enabled) params.amount.coerceIn(0f, 1f) else 0f
+        // 3d sims already places the song for two ears; crossfeed on top would smear it
+        val target = if (params.enabled && !service.stage.enabled) params.amount.coerceIn(0f, 1f) else 0f
         val monoTarget = if (params.mono) 1f else 0f
         val out = replaceOutputBuffer(bytes)
         if (target == 0f && amount == 0f && monoTarget == 0f && monoAmount == 0f) {
@@ -113,14 +144,20 @@ class SpatialAudioProcessor(private val service: AudioFxService) : AudioProcesso
             out.flip()
             return
         }
+        val count = frames * 2
+        if (inPcm.size < count) inPcm = ShortArray(count)
+        inputBuffer.order(ByteOrder.nativeOrder())
+        inputBuffer.asShortBuffer().get(inPcm, 0, count)
+        inputBuffer.position(inputBuffer.position() + count * 2)
         val step = 1f / (sampleRate * ToggleSeconds)
+        var idx = 0
         when (params.mode) {
             SpatialMode.Crossfeed -> {
                 val cf = crossfeed?.takeIf { it.matches(params.cutoffHz, params.feedDb) }
                     ?: Crossfeed(sampleRate, params.cutoffHz, params.feedDb, crossfeed).also { crossfeed = it }
                 for (f in 0 until frames) {
-                    var l = inputBuffer.getShort() * scale
-                    var r = inputBuffer.getShort() * scale
+                    var l = inPcm[idx] * scale
+                    var r = inPcm[idx + 1] * scale
                     monoAmount = glide(monoAmount, monoTarget, step)
                     if (monoAmount > 0f) {
                         val m = (l + r) * 0.5f
@@ -129,18 +166,18 @@ class SpatialAudioProcessor(private val service: AudioFxService) : AudioProcesso
                     }
                     amount = glide(amount, target, step)
                     cf.process(l, r)
-                    out.putShort(toPcm(l + (cf.left - l) * amount))
-                    out.putShort(toPcm(r + (cf.right - r) * amount))
+                    inPcm[idx] = toPcm(l + (cf.left - l) * amount)
+                    inPcm[idx + 1] = toPcm(r + (cf.right - r) * amount)
+                    idx += 2
                 }
             }
             SpatialMode.Speakers -> {
                 val angle = params.speakerAngle.coerceIn(5f, 90f)
                 val renderer = head?.takeIf { headAngle == angle }
                     ?: HeadRenderer(sampleRate, floatArrayOf(-angle, angle)).also { head = it; headAngle = angle }
-                val frame = FloatArray(2)
                 for (f in 0 until frames) {
-                    var l = inputBuffer.getShort() * scale
-                    var r = inputBuffer.getShort() * scale
+                    var l = inPcm[idx] * scale
+                    var r = inPcm[idx + 1] * scale
                     monoAmount = glide(monoAmount, monoTarget, step)
                     if (monoAmount > 0f) {
                         val m = (l + r) * 0.5f
@@ -151,11 +188,14 @@ class SpatialAudioProcessor(private val service: AudioFxService) : AudioProcesso
                     frame[0] = l
                     frame[1] = r
                     renderer.render(frame)
-                    out.putShort(toPcm(l + (renderer.left * SpeakerGain - l) * amount))
-                    out.putShort(toPcm(r + (renderer.right * SpeakerGain - r) * amount))
+                    inPcm[idx] = toPcm(l + (renderer.left * SpeakerGain - l) * amount)
+                    inPcm[idx + 1] = toPcm(r + (renderer.right * SpeakerGain - r) * amount)
+                    idx += 2
                 }
             }
         }
+        out.asShortBuffer().put(inPcm, 0, count)
+        out.position(count * 2)
         out.flip()
     }
 
@@ -194,6 +234,7 @@ class SpatialAudioProcessor(private val service: AudioFxService) : AudioProcesso
                 sampleRate = format.sampleRate
                 inChannels = format.channelCount
                 surround = pendingSurround
+                frame = FloatArray(inChannels)
                 crossfeed = null
                 head = null
                 headAngle = Float.NaN
@@ -300,8 +341,12 @@ class SpatialAudioProcessor(private val service: AudioFxService) : AudioProcesso
                 for (ear in 0..1) {
                     val i = s * 2 + ear
                     if (az.isNaN()) {
-                        // lfe: no direction, straight to both ears
-                        b0[i] = 1f; b1[i] = 0f; a1[i] = 0f
+                        // lfe only carries deep bass; a 120 hz low-pass keeps dolby high-frequency residue out of both ears
+                        val wc = 2.0 * PI * 120.0
+                        val normLfe = wc + k
+                        b0[i] = (wc / normLfe).toFloat()
+                        b1[i] = (wc / normLfe).toFloat()
+                        a1[i] = ((wc - k) / normLfe).toFloat()
                         continue
                     }
                     val earAz = if (ear == 0) -90.0 else 90.0
@@ -317,8 +362,9 @@ class SpatialAudioProcessor(private val service: AudioFxService) : AudioProcesso
             }
             val earliest = raw.minOrNull() ?: 0.0
             for (i in 0 until n * 2) {
-                delay[i] = if (azimuths[i / 2].isNaN()) 0f else ((raw[i] - earliest) * sampleRate).toFloat()
-                    .coerceIn(0f, (DelaySize - 2).toFloat())
+                // lfe aligns with the centre speaker instead of zero delay so deep bass arrives in phase with the front channels
+                val target = if (azimuths[i / 2].isNaN()) 0.0 else raw[i]
+                delay[i] = ((target - earliest) * sampleRate).toFloat().coerceIn(0f, (DelaySize - 2).toFloat())
             }
         }
 
@@ -361,7 +407,7 @@ class SpatialAudioProcessor(private val service: AudioFxService) : AudioProcesso
         }
 
         companion object {
-            private const val DelaySize = 64
+            private const val DelaySize = 256
             private const val HeadRadius = 0.0875
             private const val SpeedOfSound = 343.0
             private const val AlphaMin = 0.1
@@ -373,8 +419,14 @@ class SpatialAudioProcessor(private val service: AudioFxService) : AudioProcesso
         private val EMPTY_BUFFER: ByteBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder())
         private const val ToggleSeconds = 0.15f
         private const val SpeakerGain = 0.6f
-        private const val SurroundGain = 0.45f
         private const val Knee = 0.9f
+
+        // scales surround mixes to match stereo loudness without crushing dynamics; the soft knee catches peaks
+        private fun surroundGain(channels: Int): Float = when {
+            channels <= 4 -> 0.70f
+            channels <= 6 -> 0.55f
+            else -> 0.48f
+        }
 
         /** android's channel order: fl fr fc lfe bl br sl sr (fewer channels drop from the end) */
         private fun surroundAzimuths(channels: Int): FloatArray = when (channels) {

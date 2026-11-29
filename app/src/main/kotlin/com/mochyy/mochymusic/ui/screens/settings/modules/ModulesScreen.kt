@@ -1,9 +1,9 @@
-// settings → modules: a word on what modules are, mochy's bar, then the looks and the js and source modules, each list dragged into order and swiped to delete
+// settings → modules: a word on what modules are, mochy's bar, then the looks and the js and source modules, each list held to sort and swiped to delete
 
 package com.mochyy.mochymusic.ui.screens.settings.modules
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -33,9 +33,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -59,7 +57,7 @@ import kotlinx.coroutines.launch
 
 const val ModulesRoute = "modules"
 const val ModuleRoutePattern = "module/{id}"
-fun moduleRoute(id: String) = "module/$id"
+fun moduleRoute(id: String) = "module/${android.net.Uri.encode(id)}"
 
 /** how to make a module, the guide on mochy's wiki */
 const val ModuleDocsUrl = "https://realidkroo.github.io/Mochy-Music/wiki/#modules-types"
@@ -72,8 +70,12 @@ fun ModulesScreen(navController: NavController, viewModel: ModulesViewModel = hi
     val overlay = LocalZoomOutOverlayState.current
     val context = LocalContext.current
     var removing by remember { mutableStateOf<ModuleEntry?>(null) }
+    // each list sorts on its own: holding one of its cards brings out its lines and the done pill by its title
+    var sortingLooks by remember { mutableStateOf(false) }
+    var sortingSources by remember { mutableStateOf(false) }
     val looks = entries.filter { it.isLookOnly }
-    val sources = entries.filter { !it.isLookOnly }
+    val effects = entries.filter { it.isEffectsOnly }
+    val sources = entries.filter { !it.isLookOnly && !it.isEffectsOnly }
     val open: (ModuleEntry) -> Unit = { navController.navigate(moduleRoute(it.id)) }
     val findMore = { overlay.showFindModulesSheet(viewModel) { id -> navController.navigate(moduleRoute(id)) } }
     val updating by viewModel.updating.collectAsState()
@@ -85,31 +87,46 @@ fun ModulesScreen(navController: NavController, viewModel: ModulesViewModel = hi
         onBack = { navController.navigateUp() },
         titleBadge = { BetaBadge() },
     ) {
+        // back puts the lines away first, a second back leaves the page
+        BackHandler(enabled = sortingLooks || sortingSources) {
+            sortingLooks = false
+            sortingSources = false
+        }
         ThirdPartyCard { context.openDevUrl(ModuleDocsUrl) }
-        Spacer(Modifier.height(14.dp))
-        // mochy's bar is where people share modules, so its browser sits right up top
-        ModulesBarBanner { navController.navigate(ModuleBrowserRoute) }
         Spacer(Modifier.height(22.dp))
         Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(1.dp).background(Color.White.copy(alpha = 0.28f)))
         Spacer(Modifier.height(28.dp))
 
-        ModuleSectionTitle(stringResource(R.string.modules_looks))
+        ModuleSectionTitle(stringResource(R.string.modules_looks), showDone = sortingLooks && looks.isNotEmpty(), onDone = { sortingLooks = false })
         if (looks.isEmpty()) {
             DashedSlot(stringResource(R.string.modules_looks_empty), onClick = findMore)
         } else {
             ModuleList(
                 looks, onOpen = open, onRemove = { removing = it }, onReorder = { viewModel.reorder(it, looks = true) },
-                updating = updating, onUpdate = update,
+                updating = updating, onUpdate = update, sorting = sortingLooks, onStartSorting = { sortingLooks = true },
             )
             Spacer(Modifier.height(12.dp))
             DashedSlot(stringResource(R.string.modules_add_more), onClick = findMore, compact = true)
         }
 
+        // modules that only bring mixer effects; the section only shows once one is added
+        if (effects.isNotEmpty()) {
+            Spacer(Modifier.height(34.dp))
+            ModuleSectionTitle(stringResource(R.string.modules_effects), showDone = false, onDone = {})
+            ModuleList(
+                effects, onOpen = open, onRemove = { removing = it }, onReorder = {},
+                updating = updating, onUpdate = update, sorting = false, onStartSorting = {},
+            )
+        }
+
         Spacer(Modifier.height(34.dp))
-        ModuleSectionTitle(stringResource(R.string.modules_sources), stringResource(R.string.modules_swipe_to_delete))
+        ModuleSectionTitle(
+            stringResource(R.string.modules_sources), stringResource(R.string.modules_swipe_to_delete),
+            showDone = sortingSources && sources.isNotEmpty(), onDone = { sortingSources = false },
+        )
         ModuleList(
             sources, onOpen = open, onRemove = { removing = it }, onReorder = { viewModel.reorder(it, looks = false) },
-            updating = updating, onUpdate = update,
+            updating = updating, onUpdate = update, sorting = sortingSources, onStartSorting = { sortingSources = true },
         )
         Spacer(Modifier.height(12.dp))
         DashedSlot(stringResource(R.string.modules_add_more), onClick = findMore, compact = true)
@@ -179,26 +196,5 @@ private fun TwoPhones(modifier: Modifier) {
             drawRoundRect(color = Color(0xFF161618), topLeft = Offset(left, 0f), size = phone, cornerRadius = corner)
             drawRoundRect(color = Color.White.copy(alpha = 0.16f), topLeft = Offset(left, 0f), size = phone, cornerRadius = corner, style = outline)
         }
-    }
-}
-
-/** a card leading to the discord server where people share modules */
-@Composable
-private fun ModulesBarBanner(onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(112.dp)
-            .clip(CardShape)
-            .background(LabColors.Card)
-            .clickable(onClick = onClick)
-            .padding(start = 24.dp, end = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            stringResource(R.string.modules_bar),
-            fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 24.sp,
-            letterSpacing = (-0.7).sp, color = Color.White, modifier = Modifier.weight(1f),
-        )
     }
 }

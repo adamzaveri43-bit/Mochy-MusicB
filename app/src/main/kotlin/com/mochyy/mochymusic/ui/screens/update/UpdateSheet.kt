@@ -88,6 +88,7 @@ import com.mochyy.mochymusic.core.updater.apkFileFor
 import com.mochyy.mochymusic.core.updater.downloadApk
 import com.mochyy.mochymusic.core.updater.formatBytes
 import com.mochyy.mochymusic.core.updater.getLatestRelease
+import com.mochyy.mochymusic.core.updater.getNewMochyRelease
 import com.mochyy.mochymusic.core.updater.getPreviousRelease
 import com.mochyy.mochymusic.core.updater.installApk
 import com.mochyy.mochymusic.core.updater.isDownloaded
@@ -101,6 +102,7 @@ import com.mochyy.mochymusic.ui.player.menu.MenuSurface
 import com.mochyy.mochymusic.ui.screens.donate.showSupportSheet
 import kotlinx.coroutines.launch
 import com.mochyy.mochymusic.ui.component.RemoteFocus
+import com.mochyy.mochymusic.ui.component.sheetHandleRoom
 
 @Composable
 fun rememberUpdateState(): androidx.compose.runtime.State<UpdateState> {
@@ -181,12 +183,15 @@ private fun ColumnScope.UpdateSheetContent(
     // the newest plain release, which decides the badge and whether a nightly may switch back
     var latestRelease by remember { mutableStateOf<GithubRelease?>(null) }
     var previous by remember { mutableStateOf<GithubRelease?>(null) }
+    // the new mochy (10.0.0 on) once it's out on this channel, a separate app this one moves people to
+    var newMochy by remember { mutableStateOf<GithubRelease?>(null) }
 
     suspend fun refresh(force: Boolean) {
         state = checkUpdate(channel, force)
         // a failed check keeps what it knew, so the rows don't vanish when offline
         getLatestRelease(UpdateChannel.Release).onSuccess { latestRelease = it }
         getPreviousRelease(channel).onSuccess { previous = it }
+        getNewMochyRelease(channel).onSuccess { newMochy = it }
     }
     // the shared copy answers instantly when the app already checked on launch, and again after a channel switch
     LaunchedEffect(channel) { refresh(force = false) }
@@ -203,6 +208,8 @@ private fun ColumnScope.UpdateSheetContent(
     }
 
     val installed = shortVersion(BuildConfig.VERSION_NAME)
+    // the page starts under the sheet's handle now, so the ring and the first row sit that much lower
+    val room = sheetHandleRoom()
     Box(Modifier.fillMaxWidth()) {
         // centred just inside the sheet's top-right corner so its edge cuts the ring off, no size of its own so it never pushes content around
         VersionRing(
@@ -212,12 +219,12 @@ private fun ColumnScope.UpdateSheetContent(
                 .layout { measurable, constraints ->
                     val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxWidth = Constraints.Infinity, maxHeight = Constraints.Infinity))
                     layout(0, 0) {
-                        placeable.place(x = (-195).dp.roundToPx(), y = (-134).dp.roundToPx())
+                        placeable.place(x = (-195).dp.roundToPx(), y = (room - 134.dp).roundToPx())
                     }
                 },
         )
 
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = room)) {
             Spacer(Modifier.height(6.dp))
             Box(
                 modifier = Modifier
@@ -277,6 +284,19 @@ private fun ColumnScope.UpdateSheetContent(
                             icon = R.drawable.history,
                             label = stringResource(R.string.update_downgrade_to, shortVersion(older.version)),
                             onClick = { popup.showUpdateDetailSheet(older) },
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = newMochy != null,
+                    enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 420f)) + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    newMochy?.let { release ->
+                        ActionRow(
+                            icon = R.drawable.deployed_app_update,
+                            label = stringResource(R.string.move_version_row, parseFullVersion(release.version).major),
+                            onClick = { popup.showNewMochySheet(release) },
                         )
                     }
                 }
@@ -533,7 +553,7 @@ private fun ColumnScope.UpdateDetailContent(
         }
     }
 
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = sheetHandleRoom())) {
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -712,6 +732,7 @@ private fun ColumnScope.UpdateDetailContent(
 }
 
 internal fun android.content.Context.openUrl(url: String) {
+    if (!com.mochyy.mochymusic.core.updater.ApkVerifier.isSafeExternalWebUrl(url)) return
     runCatching {
         startActivity(
             android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
